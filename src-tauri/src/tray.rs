@@ -1,0 +1,99 @@
+use std::sync::atomic::Ordering;
+use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager};
+
+use crate::instances::launch_profile;
+use crate::AppState;
+
+pub fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+pub fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    let state = app.state::<AppState>();
+    let instances = state
+        .config
+        .lock()
+        .map(|c| c.instances.clone())
+        .unwrap_or_default();
+
+    let mut builder = MenuBuilder::new(app);
+    let show_item = MenuItemBuilder::with_id("tray:show", "显示主窗口").build(app)?;
+    builder = builder.item(&show_item);
+
+    if !instances.is_empty() {
+        builder = builder.item(&PredefinedMenuItem::separator(app)?);
+        for inst in instances {
+            let env_label = if inst.preferred_distro.is_empty() {
+                "Windows"
+            } else {
+                inst.preferred_distro.as_str()
+            };
+            let item = MenuItemBuilder::with_id(
+                format!("launch:{}", inst.id),
+                format!("启动：{} [{}]", inst.name, env_label),
+            )
+            .build(app)?;
+            builder = builder.item(&item);
+        }
+    }
+
+    builder = builder.item(&PredefinedMenuItem::separator(app)?);
+    let exit_item = MenuItemBuilder::with_id("tray:exit", "退出接管（不关闭已运行实例）").build(app)?;
+    builder = builder.item(&exit_item);
+    builder.build()
+}
+
+pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let menu = build_tray_menu(app)?;
+    let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+        .menu(&menu)
+        .tooltip("Antigravity WSL 环境管理器")
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            if id == "tray:show" {
+                show_main_window(app);
+            } else if id == "tray:exit" {
+                let state = app.state::<AppState>();
+                state.allow_exit.store(true, Ordering::SeqCst);
+                app.exit(0);
+            } else if let Some(inst_id) = id.strip_prefix("launch:") {
+                let state = app.state::<AppState>();
+                if let Ok(cfg) = state.config.lock() {
+                    if let Some(profile) = cfg.instances.iter().find(|i| i.id == inst_id) {
+                        let _ = launch_profile(&cfg, profile);
+                    }
+                }
+            }
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        tray_builder = tray_builder.icon(icon.clone());
+    }
+
+    tray_builder.build(app)?;
+    Ok(())
+}
+
+pub fn refresh_tray_menu(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        if let Ok(menu) = build_tray_menu(app) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}

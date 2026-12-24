@@ -1,0 +1,557 @@
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use rusqlite::{Connection, OpenFlags};
+use serde_json::Value;
+
+use crate::assets_library::discover_environments;
+use crate::models::{
+    AppConfig, ArtifactFile, ConversationDetail, ConversationSummary, EnvTarget, TranscriptMessage,
+};
+use crate::wsl::wsl_to_unc_path;
+
+fn env_antigravity_dir(env: &EnvTarget) -> PathBuf {
+    if env.kind == "wsl" {
+        let linux = format!("{}/.gemini/antigravity", env.home_dir.trim_end_matches('/'));
+        PathBuf::from(wsl_to_unc_path(&env.distro, &linux))
+    } else {
+        PathBuf::from(&env.home_dir).join(".gemini").join("antigravity")
+    }
+}
+
+fn sanitize_key(key: &str) -> String {
+    key.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect()
+}
+
+fn snapshot_dir_for_env(env_key: &str) -> PathBuf {
+    std::env::temp_dir()
+        .join("AgyEnvManager")
+        .join("db-snapshots")
+        .join(sanitize_key(env_key))
+}
+
+fn file_sig(path: &Path) -> (u64, u64) {
+    match fs::metadata(path) {
+        Ok(m) => {
+            let secs = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            (m.len(), secs)
+        }
+        Err(_) => (0, 0),
+    }
+}
+
+/// Copies conversation_summaries.db (plus -wal / -shm if present) to a temp snapshot folder
+/// so we never hold locks on Antigravity's live database or across \\wsl.localhost.
+pub fn ensure_db_snapshot(env_key: &str, antigravity_dir: &Path) -> Option<PathBuf> {
+    let src_db = antigravity_dir.join("conversation_summaries.db");
+    if !src_db.exists() {
+        return None;
+    }
+    let snap_dir = snapshot_dir_for_env(env_key);
+    let dst_db = snap_dir.join("conversation_summaries.db");
+    let src_wal = antigravity_dir.join("conversation_summaries.db-wal");
+    let dst_wal = snap_dir.join("conversation_summaries.db-wal");
+    let src_shm = antigravity_dir.join("conversation_summaries.db-shm");
+    let dst_shm = snap_dir.join("conversation_summaries.db-shm");
+    let marker = snap_dir.join(".sig");
+
+    let sig = format!("{:?}|{:?}", file_sig(&src_db), file_sig(&src_wal));
+    if dst_db.exists() {
+        if let Ok(prev) = fs::read_to_string(&marker) {
+            if prev.trim() == sig {
+                return Some(dst_db);
+            }
+        }
+    }
+
+    fs::create_dir_all(&snap_dir).ok()?;
+    fs::copy(&src_db, &dst_db).ok()?;
+    if src_wal.exists() {
+        let _ = fs::copy(&src_wal, &dst_wal);
+    } else {
+        let _ = fs::remove_file(&dst_wal);
+    }
+    if src_shm.exists() {
+        let _ = fs::copy(&src_shm, &dst_shm);
+    } else {
+        let _ = fs::remove_file(&dst_shm);
+    }
+    let _ = fs::write(&marker, sig);
+    Some(dst_db)
+}
+
+fn dir_size_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                total += dir_size_bytes(&p);
+            } else if let Ok(m) = p.metadata() {
+                total += m.len();
+            }
+        }
+    }
+    total
+}
+
+fn count_artifacts(brain_dir: &Path) -> usize {
+    fs::read_dir(brain_dir)
+        .ok()
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|e| {
+                    e.path().is_file()
+                        && e.path()
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .map(|ext| ext.eq_ignore_ascii_case("md"))
+                            .unwrap_or(false)
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+fn read_summaries_from_sqlite(env: &EnvTarget, agy_dir: &Path) -> Vec<ConversationSummary> {
+    let db_path = match ensure_db_snapshot(&env.key, agy_dir) {
+        Some(p) => p,
+        None => return Vec::new(),
+    };
+    let conn = match Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Ok(c) => c,
+        Err(_) => return Vec::new(),
+    };
+
+    let mut tables = Vec::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT name FROM sqlite_master WHERE type='table'") {
+        if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+            for name in rows.flatten() {
+                if !name.starts_with("sqlite_") {
+                    tables.push(name);
+                }
+            }
+        }
+    }
+
+    for table in tables {
+        let mut cols = Vec::new();
+        if let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info(\"{table}\")")) {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(1)) {
+                cols = rows.flatten().collect();
+            }
+        }
+        let pick = |candidates: &[&str]| -> Option<String> {
+            candidates
+                .iter()
+                .find_map(|c| cols.iter().find(|col| col.eq_ignore_ascii_case(c)).cloned())
+        };
+
+        let Some(id_col) = pick(&["conversation_id", "id"]) else {
+            continue;
+        };
+        let title_col = pick(&["title", "name", "summary"]);
+        let summary_col = pick(&["summary", "description", "snippet"]);
+        let updated_col = pick(&["updated_at", "update_time", "last_modified", "modified_at"]);
+
+        let select_title = title_col.as_deref().unwrap_or("''");
+        let select_summary = summary_col.as_deref().unwrap_or("''");
+        let select_updated = updated_col.as_deref().unwrap_or("''");
+        let sql = format!(
+            "SELECT CAST(\"{id_col}\" AS TEXT), COALESCE(CAST({select_title} AS TEXT), ''), COALESCE(CAST({select_summary} AS TEXT), ''), COALESCE(CAST({select_updated} AS TEXT), '') FROM \"{table}\" LIMIT 500"
+        );
+
+        let mut stmt = match conn.prepare(&sql) {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        let rows = match stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        }) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+
+        let mut out = Vec::new();
+        for (id, title, summary, updated_at) in rows.flatten() {
+            if id.trim().is_empty() {
+                continue;
+            }
+            let brain_dir = agy_dir.join("brain").join(&id);
+            let transcript = brain_dir
+                .join(".system_generated")
+                .join("logs")
+                .join("transcript.jsonl");
+            let msg_count = File::open(&transcript)
+                .map(|f| BufReader::new(f).lines().count())
+                .unwrap_or(0);
+            out.push(ConversationSummary {
+                id: id.clone(),
+                env_key: env.key.clone(),
+                env_label: env.label.clone(),
+                title: if title.trim().is_empty() { id.clone() } else { title },
+                summary,
+                updated_at,
+                message_count: msg_count,
+                artifact_count: count_artifacts(&brain_dir),
+                size_bytes: dir_size_bytes(&brain_dir),
+                brain_dir: brain_dir.to_string_lossy().to_string(),
+                source: "sqlite".to_string(),
+            });
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
+    Vec::new()
+}
+
+fn scan_brain_fallback(env: &EnvTarget, agy_dir: &Path, existing_ids: &HashSet<String>) -> Vec<ConversationSummary> {
+    let brain_root = agy_dir.join("brain");
+    let entries = match fs::read_dir(&brain_root) {
+        Ok(e) => e,
+        Err(_) => return Vec::new(),
+    };
+
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let id = entry.file_name().to_string_lossy().to_string();
+        if existing_ids.contains(&id) {
+            continue;
+        }
+        let transcript = dir
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+        let (first_text, count) = read_transcript_preview(&transcript);
+        let updated_at = fs::metadata(&transcript)
+            .or_else(|_| fs::metadata(&dir))
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .map(|t| {
+                let dt: chrono::DateTime<chrono::Local> = t.into();
+                dt.to_rfc3339()
+            })
+            .unwrap_or_default();
+
+        let title = if first_text.is_empty() {
+            id.clone()
+        } else {
+            first_text.chars().take(48).collect()
+        };
+
+        out.push(ConversationSummary {
+            id,
+            env_key: env.key.clone(),
+            env_label: env.label.clone(),
+            title,
+            summary: first_text.chars().take(120).collect(),
+            updated_at,
+            message_count: count,
+            artifact_count: count_artifacts(&dir),
+            size_bytes: dir_size_bytes(&dir),
+            brain_dir: dir.to_string_lossy().to_string(),
+            source: "brain-fallback".to_string(),
+        });
+    }
+    out
+}
+
+fn read_transcript_preview(path: &Path) -> (String, usize) {
+    let file = match File::open(path) {
+        Ok(f) => f,
+        Err(_) => return (String::new(), 0),
+    };
+    let mut count = 0usize;
+    let mut first = String::new();
+    for line in BufReader::new(file).lines().flatten() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        count += 1;
+        if first.is_empty() {
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                let text = extract_message_content(&v);
+                if !text.trim().is_empty() {
+                    first = text.trim().replace('\n', " ");
+                }
+            }
+        }
+    }
+    (first, count)
+}
+
+fn extract_message_content(val: &Value) -> String {
+    for key in ["content", "text", "message", "prompt"] {
+        if let Some(s) = val.get(key).and_then(|v| v.as_str()) {
+            return s.to_string();
+        }
+        if let Some(arr) = val.get(key).and_then(|v| v.as_array()) {
+            let joined: Vec<String> = arr
+                .iter()
+                .filter_map(|item| {
+                    item.as_str()
+                        .map(|s| s.to_string())
+                        .or_else(|| item.get("text").and_then(|t| t.as_str()).map(|s| s.to_string()))
+                })
+                .collect();
+            if !joined.is_empty() {
+                return joined.join("\n");
+            }
+        }
+    }
+    val.to_string()
+}
+
+pub fn list_conversations(
+    config: &AppConfig,
+    env_filter: Option<&str>,
+    query: Option<&str>,
+) -> Vec<ConversationSummary> {
+    let envs = discover_environments(config);
+    let q = query.unwrap_or("").trim().to_lowercase();
+    let mut all = Vec::new();
+
+    for env in envs {
+        if let Some(filter) = env_filter {
+            if !filter.is_empty() && filter != "all" && env.key != filter {
+                continue;
+            }
+        }
+        let agy_dir = env_antigravity_dir(&env);
+        let mut items = read_summaries_from_sqlite(&env, &agy_dir);
+        let seen: HashSet<String> = items.iter().map(|i| i.id.clone()).collect();
+        items.extend(scan_brain_fallback(&env, &agy_dir, &seen));
+        all.extend(items);
+    }
+
+    if !q.is_empty() {
+        all.retain(|s| {
+            s.title.to_lowercase().contains(&q)
+                || s.summary.to_lowercase().contains(&q)
+                || s.id.to_lowercase().contains(&q)
+        });
+    }
+
+    all.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    all
+}
+
+pub fn get_conversation_detail(
+    config: &AppConfig,
+    env_key: &str,
+    conversation_id: &str,
+) -> Result<ConversationDetail, String> {
+    let envs = discover_environments(config);
+    let env = envs
+        .into_iter()
+        .find(|e| e.key == env_key)
+        .ok_or_else(|| format!("未找到环境：{env_key}"))?;
+    let agy_dir = env_antigravity_dir(&env);
+    let brain_dir = agy_dir.join("brain").join(conversation_id);
+    if !brain_dir.exists() {
+        return Err(format!("会话目录不存在：{}", brain_dir.display()));
+    }
+
+    let summary = list_conversations(config, Some(env_key), None)
+        .into_iter()
+        .find(|s| s.id == conversation_id)
+        .unwrap_or(ConversationSummary {
+            id: conversation_id.to_string(),
+            env_key: env.key.clone(),
+            env_label: env.label.clone(),
+            title: conversation_id.to_string(),
+            summary: String::new(),
+            updated_at: String::new(),
+            message_count: 0,
+            artifact_count: count_artifacts(&brain_dir),
+            size_bytes: dir_size_bytes(&brain_dir),
+            brain_dir: brain_dir.to_string_lossy().to_string(),
+            source: "brain-fallback".to_string(),
+        });
+
+    let transcript_path = brain_dir
+        .join(".system_generated")
+        .join("logs")
+        .join("transcript.jsonl");
+    let mut messages = Vec::new();
+    if let Ok(file) = File::open(&transcript_path) {
+        const MAX_CHARS: usize = 6000;
+        for (idx, line) in BufReader::new(file).lines().flatten().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let (role, timestamp, raw_content) = match serde_json::from_str::<Value>(&line) {
+                Ok(v) => (
+                    v.get("role")
+                        .or_else(|| v.get("type"))
+                        .and_then(|r| r.as_str())
+                        .unwrap_or("event")
+                        .to_string(),
+                    v.get("timestamp")
+                        .or_else(|| v.get("created_at"))
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    extract_message_content(&v),
+                ),
+                Err(_) => ("raw".to_string(), String::new(), line),
+            };
+            let truncated = raw_content.chars().count() > MAX_CHARS;
+            let content = if truncated {
+                raw_content.chars().take(MAX_CHARS).collect()
+            } else {
+                raw_content
+            };
+            messages.push(TranscriptMessage {
+                index: idx + 1,
+                role,
+                timestamp,
+                content,
+                truncated,
+            });
+        }
+    }
+
+    let mut artifacts = Vec::new();
+    if let Ok(entries) = fs::read_dir(&brain_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file()
+                && p.extension()
+                    .and_then(|s| s.to_str())
+                    .map(|ext| ext.eq_ignore_ascii_case("md"))
+                    .unwrap_or(false)
+            {
+                let size_bytes = p.metadata().map(|m| m.len()).unwrap_or(0);
+                let preview = fs::read_to_string(&p)
+                    .unwrap_or_default()
+                    .chars()
+                    .take(12_000)
+                    .collect();
+                artifacts.push(ArtifactFile {
+                    name: entry.file_name().to_string_lossy().to_string(),
+                    path: p.to_string_lossy().to_string(),
+                    size_bytes,
+                    preview,
+                });
+            }
+        }
+    }
+
+    Ok(ConversationDetail {
+        summary,
+        messages,
+        artifacts,
+    })
+}
+
+pub fn render_conversation_markdown(detail: &ConversationDetail) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("# {}\n\n", detail.summary.title));
+    out.push_str(&format!("- 会话 ID：`{}`\n", detail.summary.id));
+    out.push_str(&format!("- 所属环境：{}\n", detail.summary.env_label));
+    if !detail.summary.updated_at.is_empty() {
+        out.push_str(&format!("- 更新时间：{}\n", detail.summary.updated_at));
+    }
+    out.push_str("\n---\n\n");
+    for msg in &detail.messages {
+        out.push_str(&format!("### {} ({})\n\n{}\n\n", msg.role, msg.timestamp, msg.content));
+    }
+    out
+}
+
+pub fn export_conversation_markdown(
+    config: &AppConfig,
+    env_key: &str,
+    conversation_id: &str,
+    target_path: &str,
+) -> Result<String, String> {
+    let detail = get_conversation_detail(config, env_key, conversation_id)?;
+    let md = render_conversation_markdown(&detail);
+    let path = Path::new(target_path);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建导出目录失败：{e}"))?;
+    }
+    fs::write(path, md.as_bytes()).map_err(|e| format!("写入 Markdown 失败：{e}"))?;
+    Ok(target_path.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_sqlite_snapshot_and_renders_markdown() {
+        let tmp = std::env::temp_dir().join(format!("agy-conv-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join("brain").join("c1").join(".system_generated").join("logs")).unwrap();
+        let db_path = tmp.join("conversation_summaries.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute(
+                "CREATE TABLE summaries (id TEXT PRIMARY KEY, title TEXT, summary TEXT, updated_at TEXT)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO summaries VALUES ('c1', 'Test Conv', 'Short summary', '2026-12-25T04:00:00+08:00')",
+                [],
+            )
+            .unwrap();
+        }
+        fs::write(
+            tmp.join("brain").join("c1").join(".system_generated").join("logs").join("transcript.jsonl"),
+            "{\"role\":\"user\",\"timestamp\":\"2026-12-25\",\"content\":\"hi\"}\n",
+        )
+        .unwrap();
+
+        let env = EnvTarget {
+            key: format!("test-{}", uuid::Uuid::new_v4()),
+            label: "Test".into(),
+            kind: "windows".into(),
+            distro: String::new(),
+            home_dir: String::new(),
+        };
+        let rows = read_summaries_from_sqlite(&env, &tmp);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "Test Conv");
+        assert_eq!(rows[0].message_count, 1);
+
+        let md = render_conversation_markdown(&ConversationDetail {
+            summary: rows[0].clone(),
+            messages: vec![TranscriptMessage {
+                index: 1,
+                role: "user".into(),
+                timestamp: "2026-12-25".into(),
+                content: "hi".into(),
+                truncated: false,
+            }],
+            artifacts: Vec::new(),
+        });
+        assert!(md.contains("# Test Conv"));
+        assert!(md.contains("hi"));
+
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = fs::remove_dir_all(snapshot_dir_for_env(&env.key));
+    }
+}

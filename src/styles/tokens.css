@@ -1,0 +1,38 @@
+:root {
+  --bg-canvas: #F6F7F9;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EEF1F5;
+  --bg-hover: #F3F5F8;
+  --ink-primary: #161B22;
+  --ink-secondary: #57606A;
+  --ink-muted: #768390;
+  --border-hairline: #DCE1E8;
+  --border-strong: #C5CDD8;
+
+  --accent-primary: #1D4ED8;
+  --accent-hover: #1E40AF;
+  --accent-soft: #E8F0FE;
+
+  --env-win-bg: #E8F0FE;
+  --env-win-fg: #1E40AF;
+  --env-ubuntu-bg: #FEF0E7;
+  --env-ubuntu-fg: #B44314;
+  --env-arch-bg: #E6F6FA;
+  --env-arch-fg: #0E6B83;
+  --env-iso-bg: #F3E8FF;
+  --env-iso-fg: #6B21A8;
+
+  --status-run-bg: #DCFCE7;
+  --status-run-fg: #15803D;
+  --status-stop-bg: #F1F5F9;
+  --status-stop-fg: #64748B;
+  --status-warn-bg: #FEF3C7;
+  --status-warn-fg: #B45309;
+  --status-danger-bg: #FEE2E2;
+  --status-danger-fg: #B91C1C;
+
+  --font-sans: 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', 'JetBrains Mono', 'Consolas', monospace;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+}

@@ -1,0 +1,436 @@
+mod assets_library;
+mod config_io;
+mod conversations;
+mod instances;
+mod models;
+mod tray;
+mod wsl;
+
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use chrono::Local;
+use tauri::{AppHandle, Manager, State, WindowEvent};
+use uuid::Uuid;
+
+use crate::config_io::{
+    export_bundle, import_bundle, load_app_config, load_library_manifest, save_app_config,
+    save_library_manifest, validate_instance_conflicts,
+};
+use crate::instances::{build_snapshot, launch_profile, start_background_monitor, stop_profile};
+use crate::models::{
+    AppConfig, AppSettingsPatch, AssetsMatrix, BootstrapState, BundleResult, ConversationDetail,
+    ConversationSummary, EnvPolicy, InstanceProfile, InstancesSnapshot, LibraryManifest,
+    RunningInstance, ToggleAssetRequest,
+};
+use crate::wsl::{hidden_command, normalize_win_path};
+
+pub struct AppState {
+    pub config: Arc<Mutex<AppConfig>>,
+    pub manifest: Mutex<LibraryManifest>,
+    pub allow_exit: AtomicBool,
+}
+
+#[tauri::command]
+fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState, String> {
+    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let (snapshot, _, dirty) = build_snapshot(&mut cfg);
+    if dirty {
+        let _ = save_app_config(&cfg);
+    }
+    Ok(BootstrapState {
+        config: cfg.clone(),
+        instances: snapshot,
+        is_preview_mode: false,
+    })
+}
+
+#[tauri::command]
+fn refresh_instances(state: State<'_, AppState>) -> Result<InstancesSnapshot, String> {
+    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let (snapshot, _, dirty) = build_snapshot(&mut cfg);
+    if dirty {
+        let _ = save_app_config(&cfg);
+    }
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn save_instance(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mut profile: InstanceProfile,
+) -> Result<InstancesSnapshot, String> {
+    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let sys_home = assets_library::default_windows_home();
+    let is_existing = !profile.id.is_empty() && cfg.instances.iter().any(|i| i.id == profile.id);
+    validate_instance_conflicts(
+        &cfg.instances,
+        &profile,
+        if is_existing { Some(profile.id.as_str()) } else { None },
+        &sys_home,
+    )?;
+
+    if is_existing {
+        if let Some(slot) = cfg.instances.iter_mut().find(|i| i.id == profile.id) {
+            *slot = profile;
+        }
+    } else {
+        profile.id = Uuid::new_v4().simple().to_string()[..8].to_string();
+        if profile.created_at.is_empty() {
+            profile.created_at = Local::now().to_rfc3339();
+        }
+        cfg.instances.push(profile);
+    }
+
+    save_app_config(&cfg)?;
+    let (snapshot, _, _) = build_snapshot(&mut cfg);
+    drop(cfg);
+    tray::refresh_tray_menu(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn delete_instance(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    delete_data: bool,
+) -> Result<InstancesSnapshot, String> {
+    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let target = cfg
+        .instances
+        .iter()
+        .find(|i| i.id == instance_id)
+        .cloned()
+        .ok_or_else(|| "未找到目标实例".to_string())?;
+
+    cfg.instances.retain(|i| i.id != instance_id);
+    save_app_config(&cfg)?;
+
+    if delete_data {
+        let mut errors = Vec::new();
+        if !target.user_data_dir.is_empty() && Path::new(&target.user_data_dir).exists() {
+            if let Err(e) = fs::remove_dir_all(&target.user_data_dir) {
+                errors.push(format!("{}：{e}", target.user_data_dir));
+            }
+        }
+        let sys_home = normalize_win_path(&assets_library::default_windows_home());
+        let ud_norm = normalize_win_path(&target.user_data_dir);
+        let home_norm = normalize_win_path(&target.home_dir);
+        let has_external_home = target.isolate_home
+            && !home_norm.is_empty()
+            && home_norm != ud_norm
+            && !home_norm.starts_with(&format!("{ud_norm}\\"))
+            && home_norm != sys_home;
+        if has_external_home && Path::new(&target.home_dir).exists() {
+            if let Err(e) = fs::remove_dir_all(&target.home_dir) {
+                errors.push(format!("{}：{e}", target.home_dir));
+            }
+        }
+        if !errors.is_empty() {
+            return Err(format!("配置已移除，但部分目录删除失败：\n{}", errors.join("\n")));
+        }
+    }
+
+    let (snapshot, _, _) = build_snapshot(&mut cfg);
+    drop(cfg);
+    tray::refresh_tray_menu(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn adopt_instance(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    running: RunningInstance,
+) -> Result<InstancesSnapshot, String> {
+    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let name = if running.distro.is_empty() {
+        "Windows-Instance".to_string()
+    } else {
+        format!("WSL-{}", running.distro)
+    };
+    let profile = InstanceProfile {
+        id: Uuid::new_v4().simple().to_string()[..8].to_string(),
+        name,
+        user_data_dir: running.user_data_dir,
+        env_policy: EnvPolicy::AutoFollow,
+        preferred_distro: running.distro.clone(),
+        last_seen_distro: if !running.state_distro.is_empty() {
+            running.state_distro
+        } else {
+            running.distro
+        },
+        isolate_home: false,
+        isolate_user_profile: false,
+        home_dir: String::new(),
+        icon_path: String::new(),
+        created_at: Local::now().to_rfc3339(),
+    };
+    let sys_home = assets_library::default_windows_home();
+    validate_instance_conflicts(&cfg.instances, &profile, None, &sys_home)?;
+    cfg.instances.push(profile);
+    save_app_config(&cfg)?;
+    let (snapshot, _, _) = build_snapshot(&mut cfg);
+    drop(cfg);
+    tray::refresh_tray_menu(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn launch_instance(state: State<'_, AppState>, instance_id: String) -> Result<InstancesSnapshot, String> {
+    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let profile = cfg
+        .instances
+        .iter()
+        .find(|i| i.id == instance_id)
+        .cloned()
+        .ok_or_else(|| "未找到目标实例".to_string())?;
+    launch_profile(&cfg, &profile)?;
+    let (snapshot, _, _) = build_snapshot(&mut cfg);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn stop_instance(state: State<'_, AppState>, instance_id: String) -> Result<InstancesSnapshot, String> {
+    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let profile = cfg
+        .instances
+        .iter()
+        .find(|i| i.id == instance_id)
+        .cloned()
+        .ok_or_else(|| "未找到目标实例".to_string())?;
+    stop_profile(&profile.user_data_dir)?;
+    let (snapshot, _, _) = build_snapshot(&mut cfg);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn sync_instance_env(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    action: String,
+) -> Result<InstancesSnapshot, String> {
+    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let idx = cfg
+        .instances
+        .iter()
+        .position(|i| i.id == instance_id)
+        .ok_or_else(|| "未找到目标实例".to_string())?;
+
+    if action == "adopt-live" {
+        let live = cfg.instances[idx].last_seen_distro.clone();
+        cfg.instances[idx].preferred_distro = live;
+        save_app_config(&cfg)?;
+    } else if action == "restart-locked" {
+        let profile = cfg.instances[idx].clone();
+        stop_profile(&profile.user_data_dir)?;
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        launch_profile(&cfg, &profile)?;
+    } else {
+        return Err(format!("未知的同步动作：{action}"));
+    }
+
+    let (snapshot, _, _) = build_snapshot(&mut cfg);
+    drop(cfg);
+    tray::refresh_tray_menu(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn get_assets_matrix(state: State<'_, AppState>) -> Result<AssetsMatrix, String> {
+    let cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let manifest = state.manifest.lock().map_err(|e| e.to_string())?;
+    Ok(assets_library::build_assets_matrix(&cfg, &manifest))
+}
+
+#[tauri::command]
+fn toggle_asset_env(
+    state: State<'_, AppState>,
+    request: ToggleAssetRequest,
+) -> Result<AssetsMatrix, String> {
+    let cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let mut manifest = state.manifest.lock().map_err(|e| e.to_string())?;
+    assets_library::toggle_asset_env(&cfg, &mut manifest, &request)
+}
+
+#[tauri::command]
+fn ingest_asset_to_library(
+    state: State<'_, AppState>,
+    asset_id: String,
+) -> Result<AssetsMatrix, String> {
+    let cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let mut manifest = state.manifest.lock().map_err(|e| e.to_string())?;
+    assets_library::ingest_asset_to_library(&cfg, &mut manifest, &asset_id)
+}
+
+#[tauri::command]
+fn list_conversations(
+    state: State<'_, AppState>,
+    env_key: Option<String>,
+    query: Option<String>,
+) -> Result<Vec<ConversationSummary>, String> {
+    let cfg = state.config.lock().map_err(|e| e.to_string())?;
+    Ok(conversations::list_conversations(
+        &cfg,
+        env_key.as_deref(),
+        query.as_deref(),
+    ))
+}
+
+#[tauri::command]
+fn get_conversation_detail(
+    state: State<'_, AppState>,
+    env_key: String,
+    conversation_id: String,
+) -> Result<ConversationDetail, String> {
+    let cfg = state.config.lock().map_err(|e| e.to_string())?;
+    conversations::get_conversation_detail(&cfg, &env_key, &conversation_id)
+}
+
+#[tauri::command]
+fn export_conversation_markdown(
+    state: State<'_, AppState>,
+    env_key: String,
+    conversation_id: String,
+    target_path: String,
+) -> Result<String, String> {
+    let cfg = state.config.lock().map_err(|e| e.to_string())?;
+    conversations::export_conversation_markdown(&cfg, &env_key, &conversation_id, &target_path)
+}
+
+#[tauri::command]
+fn open_path_in_explorer(path: String) -> Result<(), String> {
+    hidden_command("explorer.exe")
+        .arg(&path)
+        .spawn()
+        .map_err(|e| format!("无法打开目录：{e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn update_settings(
+    state: State<'_, AppState>,
+    patch: AppSettingsPatch,
+) -> Result<AppConfig, String> {
+    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+    if let Some(v) = patch.antigravity_exe {
+        cfg.antigravity_exe = v;
+    }
+    if let Some(v) = patch.profiles_root {
+        cfg.profiles_root = v;
+    }
+    if let Some(v) = patch.library_root {
+        cfg.library_root = v;
+    }
+    if let Some(v) = patch.default_wsl_mount_mode {
+        cfg.default_wsl_mount_mode = v;
+    }
+    if let Some(v) = patch.poll_interval_seconds {
+        cfg.poll_interval_seconds = v.max(1);
+    }
+    save_app_config(&cfg)?;
+    Ok(cfg.clone())
+}
+
+#[tauri::command]
+fn export_config_bundle(
+    state: State<'_, AppState>,
+    target_path: String,
+    include_library_assets: bool,
+) -> Result<BundleResult, String> {
+    let cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let manifest = state.manifest.lock().map_err(|e| e.to_string())?;
+    export_bundle(&cfg, &manifest, &target_path, include_library_assets)
+}
+
+#[tauri::command]
+fn import_config_bundle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    source_path: String,
+) -> Result<BootstrapState, String> {
+    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+    let mut manifest = state.manifest.lock().map_err(|e| e.to_string())?;
+    let imported = import_bundle(&source_path, &cfg.library_root)?;
+    let lib_root = cfg.library_root.clone();
+    *cfg = imported.config;
+    cfg.library_root = lib_root;
+    *manifest = imported.library_manifest;
+    save_app_config(&cfg)?;
+    save_library_manifest(&cfg.library_root, &manifest)?;
+    let (snapshot, _, _) = build_snapshot(&mut cfg);
+    let cloned = cfg.clone();
+    drop(cfg);
+    drop(manifest);
+    tray::refresh_tray_menu(&app);
+    Ok(BootstrapState {
+        config: cloned,
+        instances: snapshot,
+        is_preview_mode: false,
+    })
+}
+
+#[tauri::command]
+fn exit_manager(app: AppHandle, state: State<'_, AppState>) {
+    state.allow_exit.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let initial_cfg = load_app_config();
+    let initial_manifest = load_library_manifest(&initial_cfg.library_root);
+    let shared_cfg = Arc::new(Mutex::new(initial_cfg));
+    let monitor_cfg = Arc::clone(&shared_cfg);
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState {
+            config: shared_cfg,
+            manifest: Mutex::new(initial_manifest),
+            allow_exit: AtomicBool::new(false),
+        })
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            tray::setup_tray(&handle)?;
+            start_background_monitor(handle, monitor_cfg);
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                if !state.allow_exit.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_bootstrap_state,
+            refresh_instances,
+            save_instance,
+            delete_instance,
+            adopt_instance,
+            launch_instance,
+            stop_instance,
+            sync_instance_env,
+            get_assets_matrix,
+            toggle_asset_env,
+            ingest_asset_to_library,
+            list_conversations,
+            get_conversation_detail,
+            export_conversation_markdown,
+            open_path_in_explorer,
+            update_settings,
+            export_config_bundle,
+            import_config_bundle,
+            exit_manager,
+        ])
+        .run(tauri::generate_context!())
+        .expect("启动 Tauri 应用失败");
+}

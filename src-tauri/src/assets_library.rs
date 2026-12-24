@@ -111,8 +111,20 @@ fn read_auto_synced_plugins(sync_state_path: &Path) -> HashSet<String> {
         Ok(v) => v,
         Err(_) => return set,
     };
+    if let Some(plugins) = val.get("plugins").and_then(|v| v.as_object()) {
+        for key in plugins.keys() {
+            set.insert(key.clone());
+        }
+        return set;
+    }
     if let Some(obj) = val.as_object() {
         for key in obj.keys() {
+            if matches!(
+                key.as_str(),
+                "userScope" | "bootstrapped" | "syncTime" | "unmatched" | "matchEpoch"
+            ) {
+                continue;
+            }
             set.insert(key.clone());
         }
     }
@@ -651,6 +663,26 @@ mod tests {
 
         toggle_skill_in_windows_dir(&tmp, "demo", &skill, true).unwrap();
         assert!(skill.join("SKILL.md").exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn reads_nested_plugins_from_remote_sync_state() {
+        let tmp = std::env::temp_dir().join(format!("agy-sync-state-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let sync_path = tmp.join("remote_plugin_sync_state.json");
+        fs::write(
+            &sync_path,
+            r#"{"userScope":"u1","bootstrapped":true,"syncTime":"2026-12-25","plugins":{"github":{"version":"1.0"},"superpowers":{"version":"2.0"}},"unmatched":{},"matchEpoch":1}"#,
+        )
+        .unwrap();
+
+        let synced = read_auto_synced_plugins(&sync_path);
+        assert!(synced.contains("github"));
+        assert!(synced.contains("superpowers"));
+        assert!(!synced.contains("userScope"));
+        assert!(!synced.contains("bootstrapped"));
+        assert_eq!(synced.len(), 2);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

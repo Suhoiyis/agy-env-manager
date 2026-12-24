@@ -124,6 +124,26 @@ fn count_artifacts(brain_dir: &Path) -> usize {
         .unwrap_or(0)
 }
 
+fn find_summary_tables(conn: &Connection) -> Vec<String> {
+    let mut tables = Vec::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT name FROM sqlite_master WHERE type='table'") {
+        if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+            for name in rows.flatten() {
+                if name.starts_with("sqlite_")
+                    || name.starts_with("conversations_fts")
+                    || name == "conversation_parents"
+                    || name == "search_schema_version"
+                {
+                    continue;
+                }
+                tables.push(name);
+            }
+        }
+    }
+    tables.sort_by_key(|name| if name == "conversation_summaries" { 0 } else { 1 });
+    tables
+}
+
 fn read_summaries_from_sqlite(env: &EnvTarget, agy_dir: &Path) -> Vec<ConversationSummary> {
     let db_path = match ensure_db_snapshot(&env.key, agy_dir) {
         Some(p) => p,
@@ -134,18 +154,7 @@ fn read_summaries_from_sqlite(env: &EnvTarget, agy_dir: &Path) -> Vec<Conversati
         Err(_) => return Vec::new(),
     };
 
-    let mut tables = Vec::new();
-    if let Ok(mut stmt) = conn.prepare("SELECT name FROM sqlite_master WHERE type='table'") {
-        if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
-            for name in rows.flatten() {
-                if !name.starts_with("sqlite_") {
-                    tables.push(name);
-                }
-            }
-        }
-    }
-
-    for table in tables {
+    for table in find_summary_tables(&conn) {
         let mut cols = Vec::new();
         if let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info(\"{table}\")")) {
             if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(1)) {
@@ -162,8 +171,16 @@ fn read_summaries_from_sqlite(env: &EnvTarget, agy_dir: &Path) -> Vec<Conversati
             continue;
         };
         let title_col = pick(&["title", "name", "summary"]);
-        let summary_col = pick(&["summary", "description", "snippet"]);
-        let updated_col = pick(&["updated_at", "update_time", "last_modified", "modified_at"]);
+        let summary_col = pick(&["preview", "summary", "description", "snippet"]);
+        let updated_col = pick(&[
+            "last_modified_time",
+            "updated_at",
+            "update_time",
+            "last_user_input_time",
+            "last_modified",
+            "modified_at",
+        ]);
+        let count_col = pick(&["step_count", "message_count"]);
 
         let select_title = title_col
             .as_ref()
@@ -177,8 +194,12 @@ fn read_summaries_from_sqlite(env: &EnvTarget, agy_dir: &Path) -> Vec<Conversati
             .as_ref()
             .map(|c| format!("\"{c}\""))
             .unwrap_or_else(|| "''".to_string());
+        let select_count = count_col
+            .as_ref()
+            .map(|c| format!("\"{c}\""))
+            .unwrap_or_else(|| "0".to_string());
         let sql = format!(
-            "SELECT CAST(\"{id_col}\" AS TEXT), COALESCE(CAST({select_title} AS TEXT), ''), COALESCE(CAST({select_summary} AS TEXT), ''), COALESCE(CAST({select_updated} AS TEXT), '') FROM \"{table}\" LIMIT 500"
+            "SELECT CAST(\"{id_col}\" AS TEXT), COALESCE(CAST({select_title} AS TEXT), ''), COALESCE(CAST({select_summary} AS TEXT), ''), COALESCE(CAST({select_updated} AS TEXT), ''), COALESCE(CAST({select_count} AS INTEGER), 0) FROM \"{table}\" LIMIT 500"
         );
 
         let mut stmt = match conn.prepare(&sql) {
@@ -191,6 +212,7 @@ fn read_summaries_from_sqlite(env: &EnvTarget, agy_dir: &Path) -> Vec<Conversati
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
+                r.get::<_, i64>(4).unwrap_or(0).max(0) as usize,
             ))
         }) {
             Ok(r) => r,
@@ -198,18 +220,11 @@ fn read_summaries_from_sqlite(env: &EnvTarget, agy_dir: &Path) -> Vec<Conversati
         };
 
         let mut out = Vec::new();
-        for (id, title, summary, updated_at) in rows.flatten() {
+        for (id, title, summary, updated_at, step_count) in rows.flatten() {
             if id.trim().is_empty() {
                 continue;
             }
             let brain_dir = agy_dir.join("brain").join(&id);
-            let transcript = brain_dir
-                .join(".system_generated")
-                .join("logs")
-                .join("transcript.jsonl");
-            let msg_count = File::open(&transcript)
-                .map(|f| BufReader::new(f).lines().count())
-                .unwrap_or(0);
             out.push(ConversationSummary {
                 id: id.clone(),
                 env_key: env.key.clone(),
@@ -217,9 +232,9 @@ fn read_summaries_from_sqlite(env: &EnvTarget, agy_dir: &Path) -> Vec<Conversati
                 title: if title.trim().is_empty() { id.clone() } else { title },
                 summary,
                 updated_at,
-                message_count: msg_count,
-                artifact_count: count_artifacts(&brain_dir),
-                size_bytes: dir_size_bytes(&brain_dir),
+                message_count: step_count,
+                artifact_count: 0,
+                size_bytes: 0,
                 brain_dir: brain_dir.to_string_lossy().to_string(),
                 source: "sqlite".to_string(),
             });
@@ -229,6 +244,94 @@ fn read_summaries_from_sqlite(env: &EnvTarget, agy_dir: &Path) -> Vec<Conversati
         }
     }
     Vec::new()
+}
+
+fn find_single_summary_in_sqlite(
+    env: &EnvTarget,
+    agy_dir: &Path,
+    conversation_id: &str,
+) -> Option<ConversationSummary> {
+    let db_path = ensure_db_snapshot(&env.key, agy_dir)?;
+    let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    for table in find_summary_tables(&conn) {
+        let mut cols = Vec::new();
+        if let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info(\"{table}\")")) {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(1)) {
+                cols = rows.flatten().collect();
+            }
+        }
+        let pick = |candidates: &[&str]| -> Option<String> {
+            candidates
+                .iter()
+                .find_map(|c| cols.iter().find(|col| col.eq_ignore_ascii_case(c)).cloned())
+        };
+        let Some(id_col) = pick(&["conversation_id", "id"]) else {
+            continue;
+        };
+        let title_col = pick(&["title", "name", "summary"]);
+        let summary_col = pick(&["preview", "summary", "description", "snippet"]);
+        let updated_col = pick(&[
+            "last_modified_time",
+            "updated_at",
+            "update_time",
+            "last_user_input_time",
+            "last_modified",
+            "modified_at",
+        ]);
+        let count_col = pick(&["step_count", "message_count"]);
+
+        let select_title = title_col
+            .as_ref()
+            .map(|c| format!("\"{c}\""))
+            .unwrap_or_else(|| "''".to_string());
+        let select_summary = summary_col
+            .as_ref()
+            .map(|c| format!("\"{c}\""))
+            .unwrap_or_else(|| "''".to_string());
+        let select_updated = updated_col
+            .as_ref()
+            .map(|c| format!("\"{c}\""))
+            .unwrap_or_else(|| "''".to_string());
+        let select_count = count_col
+            .as_ref()
+            .map(|c| format!("\"{c}\""))
+            .unwrap_or_else(|| "0".to_string());
+        let sql = format!(
+            "SELECT COALESCE(CAST({select_title} AS TEXT), ''), COALESCE(CAST({select_summary} AS TEXT), ''), COALESCE(CAST({select_updated} AS TEXT), ''), COALESCE(CAST({select_count} AS INTEGER), 0) FROM \"{table}\" WHERE CAST(\"{id_col}\" AS TEXT) = ?1 LIMIT 1"
+        );
+        if let Ok(mut stmt) = conn.prepare(&sql) {
+            if let Ok((title, summary, updated_at, step_count)) =
+                stmt.query_row([conversation_id], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, i64>(3).unwrap_or(0).max(0) as usize,
+                    ))
+                })
+            {
+                let brain_dir = agy_dir.join("brain").join(conversation_id);
+                return Some(ConversationSummary {
+                    id: conversation_id.to_string(),
+                    env_key: env.key.clone(),
+                    env_label: env.label.clone(),
+                    title: if title.trim().is_empty() {
+                        conversation_id.to_string()
+                    } else {
+                        title
+                    },
+                    summary,
+                    updated_at,
+                    message_count: step_count,
+                    artifact_count: 0,
+                    size_bytes: 0,
+                    brain_dir: brain_dir.to_string_lossy().to_string(),
+                    source: "sqlite".to_string(),
+                });
+            }
+        }
+    }
+    None
 }
 
 fn scan_brain_fallback(env: &EnvTarget, agy_dir: &Path, existing_ids: &HashSet<String>) -> Vec<ConversationSummary> {
@@ -277,8 +380,8 @@ fn scan_brain_fallback(env: &EnvTarget, agy_dir: &Path, existing_ids: &HashSet<S
             summary: first_text.chars().take(120).collect(),
             updated_at,
             message_count: count,
-            artifact_count: count_artifacts(&dir),
-            size_bytes: dir_size_bytes(&dir),
+            artifact_count: 0,
+            size_bytes: 0,
             brain_dir: dir.to_string_lossy().to_string(),
             source: "brain-fallback".to_string(),
         });
@@ -416,10 +519,8 @@ pub fn get_conversation_detail(
         return Err(format!("会话目录不存在：{}", brain_dir.display()));
     }
 
-    let summary = list_conversations(config, Some(env_key), None)
-        .into_iter()
-        .find(|s| s.id == conversation_id)
-        .unwrap_or(ConversationSummary {
+    let mut summary = find_single_summary_in_sqlite(&env, &agy_dir, conversation_id).unwrap_or(
+        ConversationSummary {
             id: conversation_id.to_string(),
             env_key: env.key.clone(),
             env_label: env.label.clone(),
@@ -427,11 +528,14 @@ pub fn get_conversation_detail(
             summary: String::new(),
             updated_at: String::new(),
             message_count: 0,
-            artifact_count: count_artifacts(&brain_dir),
-            size_bytes: dir_size_bytes(&brain_dir),
+            artifact_count: 0,
+            size_bytes: 0,
             brain_dir: brain_dir.to_string_lossy().to_string(),
             source: "brain-fallback".to_string(),
-        });
+        },
+    );
+    summary.artifact_count = count_artifacts(&brain_dir);
+    summary.size_bytes = dir_size_bytes(&brain_dir);
 
     let transcript_path = brain_dir
         .join(".system_generated")
@@ -583,7 +687,7 @@ mod tests {
         let rows = read_summaries_from_sqlite(&env, &tmp);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title, "Test Conv");
-        assert_eq!(rows[0].message_count, 1);
+        assert_eq!(rows[0].message_count, 0);
 
         let md = render_conversation_markdown(&ConversationDetail {
             summary: rows[0].clone(),
@@ -626,5 +730,57 @@ mod tests {
         assert_eq!(count, 3);
         assert_eq!(preview, "Build Tauri app");
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn prefers_real_conversation_summaries_schema_over_fts_tables() {
+        let tmp = std::env::temp_dir().join(format!("agy-real-schema-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let db_path = tmp.join("conversation_summaries.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute(
+                "CREATE TABLE conversations_fts_content (id TEXT, title TEXT, summary TEXT, updated_at TEXT)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO conversations_fts_content VALUES ('wrong', 'FTS Row', 'bad', '2020-01-01')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, step_count INTEGER, last_modified_time TEXT)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO conversation_summaries VALUES ('real-1', 'Real Title', 'Real Preview', 42, '2026-12-25T05:00:00Z')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let env = EnvTarget {
+            key: format!("real-{}", uuid::Uuid::new_v4()),
+            label: "Windows".into(),
+            kind: "windows".into(),
+            distro: String::new(),
+            home_dir: String::new(),
+        };
+        let rows = read_summaries_from_sqlite(&env, &tmp);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "real-1");
+        assert_eq!(rows[0].title, "Real Title");
+        assert_eq!(rows[0].summary, "Real Preview");
+        assert_eq!(rows[0].message_count, 42);
+        assert_eq!(rows[0].updated_at, "2026-12-25T05:00:00Z");
+
+        let single = find_single_summary_in_sqlite(&env, &tmp, "real-1").unwrap();
+        assert_eq!(single.summary, "Real Preview");
+        assert_eq!(single.message_count, 42);
+
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = fs::remove_dir_all(snapshot_dir_for_env(&env.key));
     }
 }

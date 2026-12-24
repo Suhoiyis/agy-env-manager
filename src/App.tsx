@@ -71,6 +71,8 @@ export function App() {
   const [spinning, setSpinning] = useState(false);
 
   const [loading, setLoading] = useState(true);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [matrixLoading, setMatrixLoading] = useState(false);
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [snapshot, setSnapshot] = useState<InstancesSnapshot | null>(null);
@@ -101,37 +103,46 @@ export function App() {
     [envFilter, convQuery, pushToast],
   );
 
+  const bootstrap = useCallback(async () => {
+    setLoading(true);
+    setBootError(null);
+    try {
+      const boot = await getBootstrapState();
+      setConfig(boot.config);
+      setSnapshot(boot.instances);
+      setIsPreviewMode(boot.isPreviewMode);
+      setLoading(false);
+
+      // Load heavy WSL scans asynchronously after first paint so startup is instant.
+      setMatrixLoading(true);
+      getAssetsMatrix()
+        .then((m) => setMatrix(m))
+        .catch((err) => {
+          pushToast(`扫描资产失败：${err instanceof Error ? err.message : String(err)}`, 'warn');
+        })
+        .finally(() => setMatrixLoading(false));
+
+      listConversations('all', '')
+        .then((convs) => setConversations(convs))
+        .catch((err) => {
+          pushToast(`加载会话失败：${err instanceof Error ? err.message : String(err)}`, 'warn');
+        });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setBootError(msg);
+      setLoading(false);
+      pushToast(`初始化失败：${msg}`, 'error');
+    }
+  }, [pushToast]);
+
   useEffect(() => {
     let active = true;
     let unsubInst: (() => void) | undefined;
     let unsubEnv: (() => void) | undefined;
 
-    (async () => {
-      try {
-        const boot = await getBootstrapState();
-        if (!active) return;
-        setConfig(boot.config);
-        setSnapshot(boot.instances);
-        setIsPreviewMode(boot.isPreviewMode);
-        const [m, convs] = await Promise.all([
-          getAssetsMatrix(),
-          listConversations('all', ''),
-        ]);
-        if (!active) return;
-        setMatrix(m);
-        setConversations(convs);
-        if (convs.length > 0) {
-          const detail = await getConversationDetail(convs[0].envKey, convs[0].id);
-          if (active) setSelectedDetail(detail);
-        }
-      } catch (err) {
-        if (active) {
-          pushToast(`初始化失败：${err instanceof Error ? err.message : String(err)}`, 'error');
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
+    void bootstrap();
 
+    (async () => {
       unsubInst = await subscribeInstancesUpdated((next) => {
         if (active) setSnapshot(next);
       });
@@ -152,7 +163,7 @@ export function App() {
       unsubInst?.();
       unsubEnv?.();
     };
-  }, [pushToast]);
+  }, [bootstrap, pushToast]);
 
   useEffect(() => {
     if (!loading) {
@@ -313,10 +324,21 @@ export function App() {
     );
   }
 
-  if (loading || !config || !snapshot || !matrix) {
+  if (loading) {
     return (
       <div className="empty-state" style={{ marginTop: 140 }}>
         正在加载环境…
+      </div>
+    );
+  }
+
+  if (bootError || !config || !snapshot) {
+    return (
+      <div className="empty-state" style={{ marginTop: 120 }}>
+        <div style={{ marginBottom: 12 }}>初始化环境失败：{bootError ?? '未知错误'}</div>
+        <button type="button" className="btn primary" onClick={() => void bootstrap()}>
+          重试
+        </button>
       </div>
     );
   }
@@ -343,7 +365,7 @@ export function App() {
         onToggleOpen={() => setSidebarOpen(false)}
         runningCount={runningCount}
         managedCount={snapshot.managed.length}
-        assetCount={matrix.rows.length}
+        assetCount={matrix?.rows.length ?? 0}
         conversationCount={conversations.length}
         wslLabel={wslLabel}
         wslHasError={Boolean(snapshot.wslError)}
@@ -426,20 +448,27 @@ export function App() {
         />
       )}
 
-      {tab === 'matrix' && (
-        <MatrixView
-          key="matrix"
-          matrix={matrix}
-          defaultWslMountMode={config.defaultWslMountMode}
-          onToggle={handleToggleAsset}
-          onIngest={handleIngestAsset}
-        />
-      )}
+      {tab === 'matrix' &&
+        (matrix ? (
+          <MatrixView
+            key="matrix"
+            matrix={matrix}
+            defaultWslMountMode={config.defaultWslMountMode}
+            onToggle={handleToggleAsset}
+            onIngest={handleIngestAsset}
+          />
+        ) : (
+          <main className="main-scroll">
+            <div className="empty-state">
+              {matrixLoading ? '正在扫描各环境插件与 Skills…' : '暂无资产数据，请点击右上角刷新重试'}
+            </div>
+          </main>
+        ))}
 
       {tab === 'conversations' && (
         <ConversationsView
           key="conversations"
-          environments={matrix.environments}
+          environments={matrix?.environments ?? []}
           conversations={conversations}
           selectedDetail={selectedDetail}
           envFilter={envFilter}

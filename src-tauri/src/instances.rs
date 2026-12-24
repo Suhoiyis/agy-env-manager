@@ -70,12 +70,26 @@ struct PsProcRow {
     creation_date: Option<String>,
 }
 
+pub fn is_sidecar_or_helper_cmdline(cmd: &str) -> bool {
+    let lower = cmd.to_lowercase();
+    lower.contains("--type=")
+        || lower.contains("--import=")
+        || lower.contains("register_loader.js")
+        || lower.contains("sidecar_sdk")
+}
+
 pub fn discover_running_instances() -> Vec<RunningInstance> {
     let script = r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference='SilentlyContinue'
 $rows = @(Get-CimInstance Win32_Process -Filter "Name='Antigravity.exe'" |
-  Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '--type=' } |
+  Where-Object {
+    $_.CommandLine -and
+    $_.CommandLine -notmatch '--type=' -and
+    $_.CommandLine -notmatch '--import=' -and
+    $_.CommandLine -notmatch 'register_loader\.js' -and
+    $_.CommandLine -notmatch 'sidecar_sdk'
+  } |
   Select-Object ProcessId, CommandLine, @{N='CreationDate';E={if($_.CreationDate){([datetime]$_.CreationDate).ToString('yyyy-MM-dd HH:mm:ss')}else{''}}})
 $rows | ConvertTo-Json -Compress -Depth 3
 "#;
@@ -105,6 +119,9 @@ $rows | ConvertTo-Json -Compress -Depth 3
     let mut results = Vec::new();
     for row in rows {
         let cmd = row.command_line.unwrap_or_default();
+        if is_sidecar_or_helper_cmdline(&cmd) {
+            continue;
+        }
         let ud = extract_cli_arg(&cmd, "--user-data-dir")
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| default_ud.clone());
@@ -206,10 +223,17 @@ pub fn reconcile_instances(
         }
     }
 
-    let unmanaged = running
-        .into_iter()
-        .filter(|ri| !managed_keys.contains(&normalize_win_path(&ri.user_data_dir)))
-        .collect();
+    let mut seen_unmanaged: HashSet<String> = HashSet::new();
+    let mut unmanaged: Vec<RunningInstance> = Vec::new();
+    for ri in running {
+        let key = normalize_win_path(&ri.user_data_dir);
+        if managed_keys.contains(&key) {
+            continue;
+        }
+        if seen_unmanaged.insert(key) {
+            unmanaged.push(ri);
+        }
+    }
 
     (
         InstancesSnapshot {
@@ -424,5 +448,48 @@ mod tests {
         assert!(!snap.managed[0].env_mismatch);
         assert_eq!(snap.managed[1].profile.preferred_distro, "Ubuntu");
         assert!(snap.managed[1].env_mismatch);
+    }
+
+    #[test]
+    fn deduplicates_unmanaged_instances_and_filters_sidecars() {
+        assert!(is_sidecar_or_helper_cmdline(
+            r#""C:\Antigravity.exe" --import=file:///C:/Users/demo/.gemini/antigravity/lib/node_modules/sidecar_sdk/register_loader.js main.mjs"#
+        ));
+        assert!(is_sidecar_or_helper_cmdline(r#""C:\Antigravity.exe" --type=renderer"#));
+        assert!(!is_sidecar_or_helper_cmdline(r#""C:\Antigravity.exe" --remote-debugging-port=0"#));
+
+        let mut cfg = AppConfig {
+            schema_version: 1,
+            antigravity_exe: String::new(),
+            profiles_root: String::new(),
+            library_root: String::new(),
+            default_wsl_mount_mode: crate::models::MountMode::Symlink,
+            poll_interval_seconds: 3,
+            instances: Vec::new(),
+        };
+        let running = vec![
+            RunningInstance {
+                pid: 1001,
+                user_data_dir: r"C:\Users\demo\AppData\Roaming\Antigravity".into(),
+                distro: String::new(),
+                state_distro: String::new(),
+                has_distro_flag: false,
+                cdp_port: "10743".into(),
+                start_time: String::new(),
+            },
+            RunningInstance {
+                pid: 1002,
+                user_data_dir: "c:/users/demo/appdata/roaming/antigravity/".into(),
+                distro: String::new(),
+                state_distro: String::new(),
+                has_distro_flag: false,
+                cdp_port: "10743".into(),
+                start_time: String::new(),
+            },
+        ];
+
+        let (snap, _, _) = reconcile_instances(&mut cfg, running, vec!["Ubuntu".into()], None);
+        assert_eq!(snap.unmanaged.len(), 1);
+        assert_eq!(snap.unmanaged[0].pid, 1001);
     }
 }

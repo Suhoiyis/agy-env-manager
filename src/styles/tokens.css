@@ -5,55 +5,58 @@
   --ring-off: 1px;
   --ring-room: calc(var(--ring-w) + var(--ring-off));
 
-  /* Quiet Magpie-calibrated light surfaces */
-  --bg: #f4f4f6;
+  /* Windows 11 Fluent Mist Daylight */
+  --bg: #eef3f8;
+  --bg-rail: #e7eef6;
   --card: #ffffff;
-  --card-2: #f9f9fb;
-  --pill: #f1f1f4;
-  --pill-hover: #e9e9ee;
-  --seg-track: #e6e6eb;
-  --seg-thumb: var(--card);
-  --seg-edge: 0 1px 2px rgba(0, 0, 0, .14), 0 0 0 .5px rgba(0, 0, 0, .08);
+  --card-2: #f7fafd;
+  --pill: #eaf0f6;
+  --pill-hover: #dfe8f2;
+  --seg-track: #e1eaf3;
+  --seg-thumb: #ffffff;
+  --seg-edge: 0 1px 2px rgba(18, 32, 46, .10), 0 0 0 .5px rgba(18, 32, 46, .06);
+  --btn-edge: 0 1px 1.5px rgba(18, 32, 46, .06), inset 0 -1px 0 rgba(18, 32, 46, .08);
 
-  --line: #e3e3e8;
-  --line-2: #ececf0;
-  --ring-act: color-mix(in srgb, var(--fg) 15%, transparent);
+  --line: #d6e0eb;
+  --line-2: #e7eef5;
+  --ring-act: color-mix(in srgb, var(--fg) 14%, transparent);
 
-  --fg: #1c1c21;
-  --fg-2: #4b4b53;
-  --muted: #68686f;
-  --faint: #6e6e76;
-  --ctl-fg: #63636b;
+  --fg: #12202e;
+  --fg-2: #3a4d61;
+  --muted: #5a6f85;
+  --faint: #73879c;
+  --ctl-fg: #4b6075;
 
-  --accent: #4f46e5;
-  --accent-soft: #eeedfd;
+  --accent: #0369a1;
+  --accent-hover: #075985;
+  --accent-soft: #e0f2fe;
   --accent-fg: #ffffff;
-  --sel: #ecebfb;
-  --mark: var(--fg);
+  --sel: #dbeafe;
+  --mark: #0369a1;
 
-  --green: #189a58;
-  --green-soft: #e4f6ec;
-  --red: #c13232;
-  --red-soft: #fbe9e9;
+  --green: #0f8a5f;
+  --green-soft: #e3f6ee;
+  --red: #c42b1c;
+  --red-soft: #fde8e6;
   --amber: #b45309;
-  --amber-soft: #fbf0df;
-  --drift: #ce2c31;
-  --drift-soft: #feebec;
+  --amber-soft: #fef3c7;
+  --drift: #c42b1c;
+  --drift-soft: #fde8e6;
 
-  /* Restrained environment dot/tint hues */
-  --env-win: #2563eb;
-  --env-win-soft: #eff6ff;
+  /* Environment indicator hues */
+  --env-win: #0369a1;
+  --env-win-soft: #e0f2fe;
   --env-ubuntu: #c2410c;
   --env-ubuntu-soft: #fff7ed;
   --env-arch: #0e7490;
   --env-arch-soft: #ecfeff;
-  --env-iso: #7c3aed;
+  --env-iso: #6d28d9;
   --env-iso-soft: #f5f3ff;
 
   --pop-bg: rgba(255, 255, 255, .94);
-  --frost: color-mix(in srgb, var(--bg) 90%, transparent);
-  --shadow: 0 16px 44px rgba(20, 22, 30, .16), 0 2px 8px rgba(20, 22, 30, .06), 0 0 0 .5px rgba(20, 22, 30, .1);
-  --card-hover-shadow: 0 4px 14px rgba(20, 22, 30, .06);
+  --frost: color-mix(in srgb, var(--bg) 88%, transparent);
+  --shadow: 0 14px 36px rgba(15, 30, 48, .14), 0 2px 8px rgba(15, 30, 48, .06), 0 0 0 .5px rgba(15, 30, 48, .09);
+  --card-hover-shadow: 0 3px 10px rgba(15, 30, 48, .06);
 
   --font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   --code: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
@@ -62,44 +65,48 @@
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   --nm-out: cubic-bezier(.23, 1, .32, 1);
   --nm-io: cubic-bezier(.77, 0, .175, 1);
-  --side-w: 212px;
+  --side-w: 214px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #1a1a1e;
-    --card: #232327;
-    --card-2: #1f1f23;
-    --pill: #2d2d33;
-    --pill-hover: #36363d;
-    --seg-track: rgba(255, 255, 255, .045);
-    --seg-thumb: rgba(255, 255, 255, .14);
-    --seg-edge: inset 0 .5px 0 rgba(255, 255, 255, .08), 0 1px 2px rgba(0, 0, 0, .32);
+    --bg: #141920;
+    --bg-rail: #10151b;
+    --card: #1c232d;
+    --card-2: #181f28;
+    --pill: #242e3b;
+    --pill-hover: #2d3949;
+    --seg-track: rgba(255, 255, 255, .05);
+    --seg-thumb: #273241;
+    --seg-edge: inset 0 .5px 0 rgba(255, 255, 255, .08), 0 1px 2px rgba(0, 0, 0, .3);
+    --btn-edge: 0 1px 2px rgba(0, 0, 0, .28), inset 0 .5px 0 rgba(255, 255, 255, .07);
 
-    --line: #333339;
-    --line-2: #2c2c32;
-    --fg: #ededf1;
-    --fg-2: #b9b9c1;
-    --muted: #9c9ca6;
-    --faint: #90909a;
-    --ctl-fg: #a1a1aa;
+    --line: #2a3544;
+    --line-2: #222c39;
+    --fg: #ebf1f8;
+    --fg-2: #b2c1d1;
+    --muted: #8295aa;
+    --faint: #6f8398;
+    --ctl-fg: #99abc0;
 
-    --accent: #a5b4fc;
-    --accent-soft: #2b2c47;
-    --accent-fg: #14142a;
-    --sel: #33345a;
+    --accent: #38bdf8;
+    --accent-hover: #7dd3fc;
+    --accent-soft: #122c3f;
+    --accent-fg: #071e2e;
+    --sel: #17344a;
+    --mark: #38bdf8;
 
-    --green: #6fd99b;
-    --green-soft: #1e3a2b;
-    --red: #f28b82;
-    --red-soft: #45272a;
-    --amber: #f2b544;
-    --amber-soft: #3f3220;
-    --drift: #ff9592;
-    --drift-soft: #3b1219;
+    --green: #4ade80;
+    --green-soft: #143326;
+    --red: #f87171;
+    --red-soft: #3d1d1f;
+    --amber: #fbbf24;
+    --amber-soft: #3b2d14;
+    --drift: #fca5a5;
+    --drift-soft: #3d1d1f;
 
-    --env-win: #60a5fa;
-    --env-win-soft: #1e293b;
+    --env-win: #38bdf8;
+    --env-win-soft: #122c3f;
     --env-ubuntu: #fb923c;
     --env-ubuntu-soft: #322116;
     --env-arch: #22d3ee;
@@ -107,47 +114,51 @@
     --env-iso: #c4b5fd;
     --env-iso-soft: #2a213b;
 
-    --pop-bg: rgba(38, 38, 43, .96);
-    --shadow: 0 16px 44px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .3), 0 0 0 .5px rgba(255, 255, 255, .1);
-    --card-hover-shadow: 0 4px 16px rgba(0, 0, 0, .28);
+    --pop-bg: rgba(28, 35, 45, .95);
+    --shadow: 0 16px 40px rgba(0, 0, 0, .52), 0 2px 8px rgba(0, 0, 0, .3), 0 0 0 .5px rgba(255, 255, 255, .08);
+    --card-hover-shadow: 0 4px 14px rgba(0, 0, 0, .28);
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #1a1a1e;
-  --card: #232327;
-  --card-2: #1f1f23;
-  --pill: #2d2d33;
-  --pill-hover: #36363d;
-  --seg-track: rgba(255, 255, 255, .045);
-  --seg-thumb: rgba(255, 255, 255, .14);
-  --seg-edge: inset 0 .5px 0 rgba(255, 255, 255, .08), 0 1px 2px rgba(0, 0, 0, .32);
+  --bg: #141920;
+  --bg-rail: #10151b;
+  --card: #1c232d;
+  --card-2: #181f28;
+  --pill: #242e3b;
+  --pill-hover: #2d3949;
+  --seg-track: rgba(255, 255, 255, .05);
+  --seg-thumb: #273241;
+  --seg-edge: inset 0 .5px 0 rgba(255, 255, 255, .08), 0 1px 2px rgba(0, 0, 0, .3);
+  --btn-edge: 0 1px 2px rgba(0, 0, 0, .28), inset 0 .5px 0 rgba(255, 255, 255, .07);
 
-  --line: #333339;
-  --line-2: #2c2c32;
-  --fg: #ededf1;
-  --fg-2: #b9b9c1;
-  --muted: #9c9ca6;
-  --faint: #90909a;
-  --ctl-fg: #a1a1aa;
+  --line: #2a3544;
+  --line-2: #222c39;
+  --fg: #ebf1f8;
+  --fg-2: #b2c1d1;
+  --muted: #8295aa;
+  --faint: #6f8398;
+  --ctl-fg: #99abc0;
 
-  --accent: #a5b4fc;
-  --accent-soft: #2b2c47;
-  --accent-fg: #14142a;
-  --sel: #33345a;
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-soft: #122c3f;
+  --accent-fg: #071e2e;
+  --sel: #17344a;
+  --mark: #38bdf8;
 
-  --green: #6fd99b;
-  --green-soft: #1e3a2b;
-  --red: #f28b82;
-  --red-soft: #45272a;
-  --amber: #f2b544;
-  --amber-soft: #3f3220;
-  --drift: #ff9592;
-  --drift-soft: #3b1219;
+  --green: #4ade80;
+  --green-soft: #143326;
+  --red: #f87171;
+  --red-soft: #3d1d1f;
+  --amber: #fbbf24;
+  --amber-soft: #3b2d14;
+  --drift: #fca5a5;
+  --drift-soft: #3d1d1f;
 
-  --env-win: #60a5fa;
-  --env-win-soft: #1e293b;
+  --env-win: #38bdf8;
+  --env-win-soft: #122c3f;
   --env-ubuntu: #fb923c;
   --env-ubuntu-soft: #322116;
   --env-arch: #22d3ee;
@@ -155,9 +166,9 @@
   --env-iso: #c4b5fd;
   --env-iso-soft: #2a213b;
 
-  --pop-bg: rgba(38, 38, 43, .96);
-  --shadow: 0 16px 44px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .3), 0 0 0 .5px rgba(255, 255, 255, .1);
-  --card-hover-shadow: 0 4px 16px rgba(0, 0, 0, .28);
+  --pop-bg: rgba(28, 35, 45, .95);
+  --shadow: 0 16px 40px rgba(0, 0, 0, .52), 0 2px 8px rgba(0, 0, 0, .3), 0 0 0 .5px rgba(255, 255, 255, .08);
+  --card-hover-shadow: 0 4px 14px rgba(0, 0, 0, .28);
 }
 
 :root[data-theme="light"] {

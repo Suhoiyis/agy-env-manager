@@ -27,8 +27,9 @@ interface SpringSidebarProps {
 }
 
 const STEP_MS = 1000 / 60;
-const SPRING_RESPONSE = 0.34;
-const SPRING_DAMPING = 0.86;
+const SPRING_RESPONSE = 0.28;
+const SPRING_DAMPING = 0.84;
+const INDICATOR_H = 16;
 
 interface SpringPlan {
   t0: number;
@@ -70,7 +71,7 @@ function SidebarNavRow({
   buttonRef?: (el: HTMLButtonElement | null) => void;
   onClick: () => void;
 }) {
-  const { playClass, trigger } = useNavPlay(440);
+  const { playClass, trigger } = useNavPlay(400);
   return (
     <button
       ref={buttonRef}
@@ -101,40 +102,40 @@ export function SpringSidebar({
   width,
   onWidthChange,
 }: SpringSidebarProps) {
-  const brandPlay = useNavPlay(440);
-  const settingsPlay = useNavPlay(360);
-  const hlRef = useRef<HTMLDivElement | null>(null);
+  const brandPlay = useNavPlay(380);
+  const settingsPlay = useNavPlay(380);
+  const indRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const stateRef = useRef<{ y: number; vy: number; plan: SpringPlan | null }>({
     y: 0,
     vy: 0,
     plan: null,
   });
-  const [hlVisible, setHlVisible] = useState(false);
+  const [indVisible, setIndVisible] = useState(false);
 
   const isMainTab = activeTab !== 'settings';
 
   useLayoutEffect(() => {
-    const hl = hlRef.current;
+    const ind = indRef.current;
     const row = isMainTab ? rowRefs.current[activeTab] : null;
-    if (!hl || !row) {
-      setHlVisible(false);
+    if (!ind || !row) {
+      setIndVisible(false);
       return;
     }
 
-    const targetY = row.offsetTop;
+    const targetY = row.offsetTop + Math.round((row.offsetHeight - INDICATOR_H) / 2);
     const reduced =
       document.documentElement.getAttribute('data-motion') === 'reduce' ||
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const st = stateRef.current;
-    if (!hlVisible || reduced || typeof hl.animate !== 'function') {
+    if (!indVisible || reduced || typeof ind.animate !== 'function') {
       for (const a of st.plan?.runs ?? []) a.cancel();
       st.plan = null;
       st.y = targetY;
       st.vy = 0;
-      hl.style.transform = `translateY(${targetY}px)`;
-      setHlVisible(true);
+      ind.style.transform = `translateY(${targetY}px)`;
+      setIndVisible(true);
       return;
     }
 
@@ -152,13 +153,13 @@ export function SpringSidebar({
     const at = planSpring(st.y, st.vy, targetY);
     st.y = targetY;
     st.vy = 0;
-    hl.style.transform = `translateY(${targetY}px)`;
-    const anim = hl.animate(
+    ind.style.transform = `translateY(${targetY}px)`;
+    const anim = ind.animate(
       at.map((pt) => ({ transform: `translateY(${pt.y}px)` })),
       { duration: (at.length - 1) * STEP_MS, easing: 'linear' },
     );
     st.plan = { t0: now, at, runs: [anim] };
-  }, [activeTab, isMainTab, open, hlVisible]);
+  }, [activeTab, isMainTab, open, indVisible]);
 
   useEffect(() => {
     return () => {
@@ -173,7 +174,7 @@ export function SpringSidebar({
     document.body.classList.add('side-drag');
 
     const onMove = (ev: PointerEvent) => {
-      const next = Math.min(280, Math.max(176, startW + (ev.clientX - startX)));
+      const next = Math.min(280, Math.max(180, startW + (ev.clientX - startX)));
       onWidthChange(next);
     };
     const onUp = () => {
@@ -201,19 +202,19 @@ export function SpringSidebar({
           <span className="brand-mark">
             <BrandLayersIcon size={17} />
           </span>
-          <span>AGY 控制台</span>
+          <span>AGY 环境管理</span>
         </div>
       </div>
 
       <div className="side-scroll">
-        <nav className={`nav-stack ${hlVisible && isMainTab ? 'hl-on' : ''}`}>
+        <nav className="nav-stack">
           <div
-            ref={hlRef}
-            className="nav-top-hl"
-            style={{ opacity: hlVisible && isMainTab ? 1 : 0 }}
+            ref={indRef}
+            className="nav-indicator"
+            style={{ opacity: indVisible && isMainTab ? 1 : 0 }}
             aria-hidden="true"
           />
-          <span className="nav-gl">工作区</span>
+          <span className="nav-gl">环境管理</span>
           <SidebarNavRow
             active={activeTab === 'instances'}
             label="实例与环境"
@@ -262,7 +263,7 @@ export function SpringSidebar({
         <div className="side-status" title={`WSL: ${wslLabel}`}>
           <i className={`pulse-dot ${wslHasError ? 'warn' : runningCount > 0 ? '' : 'idle'}`} />
           <span className="tabular">
-            {runningCount}/{managedCount} 运行中 · {wslLabel}
+            {runningCount}/{managedCount} 运行 · {wslLabel}
           </span>
         </div>
       </div>

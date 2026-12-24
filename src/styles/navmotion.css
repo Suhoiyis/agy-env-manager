@@ -1,130 +1,90 @@
-/* Micro-animated navigation icons (play once on hover, calm at rest) */
+/* Original Fluent Mist micro-animations (play once on hover, calm at rest) */
 .nav-play * {
   transform-box: fill-box;
 }
 
-/* Brand mark: parallel layers breathe apart gently then settle */
-.nav-play .bm-top {
-  transform-origin: center;
-  animation: nm-bm-top 380ms var(--nm-out);
+/* Brand mark: dual overlapping terminal panes */
+.nav-play .pane-back {
+  animation: nm-pane-back 360ms var(--nm-out);
 }
-.nav-play .bm-mid {
-  transform-origin: center;
-  animation: nm-bm-mid 380ms var(--nm-out) 35ms;
-}
-.nav-play .bm-bot {
-  transform-origin: center;
-  animation: nm-bm-bot 380ms var(--nm-out) 65ms;
+.nav-play .pane-front {
+  animation: nm-pane-front 360ms var(--nm-out);
 }
 
-/* Instances: signal dot pings and waves radiate once */
-.nav-play .a-ball {
-  transform-origin: center;
-  animation: nm-ping 280ms var(--nm-out);
+/* Instances: terminal prompt nudges and cursor blinks */
+.nav-play .tm-prompt {
+  animation: nm-prompt 300ms var(--nm-out);
 }
-.nav-play .a-sl {
-  transform-origin: 100% 50%;
-  animation: nm-sigL 360ms var(--nm-out);
-}
-.nav-play .a-sr {
-  transform-origin: 0 50%;
-  animation: nm-sigR 360ms var(--nm-out);
-}
-.nav-play .a-eye {
-  transform-origin: center;
-  animation: nm-blink 200ms ease 160ms;
+.nav-play .tm-cursor {
+  animation: nm-cursor 360ms ease;
 }
 
-/* Plugins & Skills: puzzle piece lifts out of its dashed slot and clicks back */
-.nav-play .p-pc {
+/* Plugins & Skills: top-right module pops and clicks back */
+.nav-play .mod-pop {
   transform-origin: center;
-  animation: nm-pLift 420ms var(--nm-out);
-}
-.nav-play .p-slot {
-  animation: nm-pSlot 420ms ease;
+  animation: nm-tile-pop 380ms var(--nm-out);
 }
 
-/* Conversations: speech bubble pops softly and three typing dots cascade */
-.nav-play .s-bub {
-  transform-origin: 0 100%;
-  animation: nm-pop 280ms var(--nm-out);
+/* Conversations: stream lines slide in cleanly */
+.nav-play .st-l1 {
+  stroke-dasharray: 1;
+  animation: nm-stream-1 260ms var(--nm-out);
 }
-.nav-play .s-dot {
-  animation: nm-typing 300ms ease backwards;
-}
-.nav-play .s-d2 {
-  animation-delay: 40ms;
-}
-.nav-play .s-d3 {
-  animation-delay: 80ms;
+.nav-play .st-l2 {
+  stroke-dasharray: 1;
+  animation: nm-stream-2 280ms var(--nm-out) 60ms backwards;
 }
 
-/* Settings: gear advances smoothly by one tooth */
-.nav-play .st-g {
-  transform-origin: center;
-  animation: nm-spin60 320ms var(--nm-io);
+/* Settings: horizontal precision sliders glide opposite ways */
+.nav-play .sl-top {
+  animation: nm-slider-r 340ms var(--nm-io);
+}
+.nav-play .sl-bot {
+  animation: nm-slider-l 340ms var(--nm-io) 40ms backwards;
 }
 
 /* Refresh icon spin */
 .icon-btn.spinning svg > * {
   transform-box: view-box;
   transform-origin: 50% 50%;
-  animation: nm-spin360 .75s linear infinite;
+  animation: nm-spin360 .72s linear infinite;
 }
 
-@keyframes nm-bm-top {
+@keyframes nm-pane-back {
   0%, 100% { transform: none; }
-  40% { transform: translateY(-1.8px); }
+  45% { transform: translate(1.2px, -1.2px); }
 }
-@keyframes nm-bm-mid {
+@keyframes nm-pane-front {
   0%, 100% { transform: none; }
-  40% { transform: translateY(-.4px); }
+  45% { transform: translate(-.6px, .6px); }
 }
-@keyframes nm-bm-bot {
+@keyframes nm-prompt {
   0%, 100% { transform: none; }
-  40% { transform: translateY(1.2px); }
+  40% { transform: translateX(1.3px); }
 }
-@keyframes nm-ping {
+@keyframes nm-cursor {
+  0%, 100% { opacity: 1; }
+  30%, 60% { opacity: 0.15; }
+}
+@keyframes nm-tile-pop {
   0%, 100% { transform: none; }
-  35% { transform: scale(1.38); }
+  40% { transform: translate(1.1px, -1.1px) rotate(12deg) scale(1.06); }
 }
-@keyframes nm-sigL {
-  0% { opacity: 0; transform: none; }
-  30% { opacity: 1; transform: translateX(-.5px); }
-  100% { opacity: 0; transform: translateX(-1.8px) scale(1.15); }
+@keyframes nm-stream-1 {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
 }
-@keyframes nm-sigR {
-  0% { opacity: 0; transform: none; }
-  30% { opacity: 1; transform: translateX(.5px); }
-  100% { opacity: 0; transform: translateX(1.8px) scale(1.15); }
+@keyframes nm-stream-2 {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
 }
-@keyframes nm-blink {
+@keyframes nm-slider-r {
   0%, 100% { transform: none; }
-  45% { transform: scaleY(.12); }
+  45% { transform: translateX(3px); }
 }
-@keyframes nm-pLift {
-  0% { transform: none; }
-  32%, 52% { transform: translate(-2px, -2px) rotate(-6deg); }
-  80% { transform: translate(.2px, .2px) scale(.97); }
-  100% { transform: none; }
-}
-@keyframes nm-pSlot {
-  0% { opacity: 0; }
-  25%, 62% { opacity: .6; }
-  85%, 100% { opacity: 0; }
-}
-@keyframes nm-pop {
+@keyframes nm-slider-l {
   0%, 100% { transform: none; }
-  40% { transform: scale(1.07); }
-}
-@keyframes nm-typing {
-  0% { opacity: 0; transform: translateY(1.2px); }
-  38%, 70% { opacity: 1; transform: none; }
-  100% { opacity: 0; }
-}
-@keyframes nm-spin60 {
-  from { transform: none; }
-  to { transform: rotate(60deg); }
+  45% { transform: translateX(-3px); }
 }
 @keyframes nm-spin360 {
   to { transform: rotate(360deg); }

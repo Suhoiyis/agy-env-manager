@@ -11,7 +11,7 @@ use crate::models::{
 };
 use crate::wsl::{
     list_wsl_distros, resolve_wsl_home, windows_to_wsl_path, wsl_copy_dir, wsl_create_symlink,
-    wsl_inspect_dir_entry, wsl_move_path, wsl_to_unc_path, wsl_unlink,
+    wsl_inspect_dir_entry, wsl_inspect_skills_dir, wsl_move_path, wsl_to_unc_path, wsl_unlink,
 };
 
 pub fn default_windows_home() -> String {
@@ -229,17 +229,20 @@ pub fn build_assets_matrix(config: &AppConfig, manifest: &LibraryManifest) -> As
         let enabled_map = read_plugin_enabled_map(&cfg_dir.join("config.json"));
         let auto_synced = read_auto_synced_plugins(&cfg_dir.join("remote_plugin_sync_state.json"));
 
-        // Scan active skills
+        // Scan active skills (batch-inspect WSL symlinks in one shell call per distro)
+        let wsl_skill_links = if env.kind == "wsl" {
+            let linux_skills = format!("{}/.gemini/config/skills", env.home_dir.trim_end_matches('/'));
+            Some(wsl_inspect_skills_dir(&env.distro, &linux_skills))
+        } else {
+            None
+        };
         if let Ok(entries) = fs::read_dir(&skills_dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
                 let path = entry.path();
                 let id = format!("skill:{name}");
-                let (is_link, target) = if env.kind == "wsl" {
-                    let linux = format!("{}/.gemini/config/skills/{name}", env.home_dir.trim_end_matches('/'));
-                    wsl_inspect_dir_entry(&env.distro, &linux)
-                        .map(|(_, l, t)| (l, t))
-                        .unwrap_or((false, String::new()))
+                let (is_link, target) = if let Some(ref link_map) = wsl_skill_links {
+                    link_map.get(&name).cloned().unwrap_or((false, String::new()))
                 } else {
                     is_windows_symlink(&path)
                 };

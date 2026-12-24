@@ -72,6 +72,7 @@ struct PsProcRow {
 
 pub fn discover_running_instances() -> Vec<RunningInstance> {
     let script = r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference='SilentlyContinue'
 $rows = @(Get-CimInstance Win32_Process -Filter "Name='Antigravity.exe'" |
   Where-Object { $_.CommandLine -and $_.CommandLine -notmatch '--type=' } |
@@ -222,9 +223,15 @@ pub fn reconcile_instances(
     )
 }
 
-pub fn build_snapshot(config: &mut AppConfig) -> (InstancesSnapshot, Vec<EnvSwitchedEvent>, bool) {
+pub fn collect_live_environment() -> (Vec<RunningInstance>, Vec<String>, Option<String>) {
     let (distros, wsl_err) = list_wsl_distros();
     let running = discover_running_instances();
+    (running, distros, wsl_err)
+}
+
+#[allow(dead_code)]
+pub fn build_snapshot(config: &mut AppConfig) -> (InstancesSnapshot, Vec<EnvSwitchedEvent>, bool) {
+    let (running, distros, wsl_err) = collect_live_environment();
     reconcile_instances(config, running, distros, wsl_err)
 }
 
@@ -247,7 +254,7 @@ pub fn launch_profile(config: &AppConfig, profile: &InstanceProfile) -> Result<(
         }
     };
 
-    let mut cmd = hidden_command(&config.antigravity_exe);
+    let mut cmd = std::process::Command::new(&config.antigravity_exe);
     cmd.arg("--remote-debugging-port=0");
     cmd.arg(format!("--user-data-dir={}", profile.user_data_dir));
     if target_distro.is_empty() {
@@ -300,7 +307,7 @@ pub fn start_background_monitor(app: AppHandle, config_state: Arc<Mutex<AppConfi
 
         loop {
             let sleep_secs = {
-                let cfg = config_state.lock().unwrap();
+                let cfg = config_state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(w) = watcher.as_mut() {
                     for p in &cfg.instances {
                         let dir = PathBuf::from(&p.user_data_dir);
@@ -316,9 +323,10 @@ pub fn start_background_monitor(app: AppHandle, config_state: Arc<Mutex<AppConfi
             let _ = rx.recv_timeout(Duration::from_secs(sleep_secs));
             while rx.try_recv().is_ok() {}
 
+            let (running, distros, wsl_err) = collect_live_environment();
             let (snapshot, events, cfg_to_save) = {
-                let mut cfg = config_state.lock().unwrap();
-                let (snap, evts, dirty) = build_snapshot(&mut cfg);
+                let mut cfg = config_state.lock().unwrap_or_else(|e| e.into_inner());
+                let (snap, evts, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
                 let save_opt = if dirty { Some(cfg.clone()) } else { None };
                 (snap, evts, save_opt)
             };

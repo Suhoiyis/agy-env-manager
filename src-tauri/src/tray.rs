@@ -63,11 +63,19 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 state.allow_exit.store(true, Ordering::SeqCst);
                 app.exit(0);
             } else if let Some(inst_id) = id.strip_prefix("launch:") {
-                let state = app.state::<AppState>();
-                if let Ok(cfg) = state.config.lock() {
-                    if let Some(profile) = cfg.instances.iter().find(|i| i.id == inst_id) {
-                        let _ = launch_profile(&cfg, profile);
-                    }
+                let launch_target = {
+                    let state = app.state::<AppState>();
+                    let result = state.config.lock().ok().and_then(|cfg| {
+                        cfg.instances
+                            .iter()
+                            .find(|i| i.id == inst_id)
+                            .cloned()
+                            .map(|profile| (cfg.clone(), profile))
+                    });
+                    result
+                };
+                if let Some((cfg, profile)) = launch_target {
+                    let _ = launch_profile(&cfg, &profile);
                 }
             }
         })

@@ -59,8 +59,8 @@
 - Create: `src-tauri/src/instances.rs`, `src-tauri/src/assets_library.rs`, `src-tauri/src/conversations.rs`
 - Create: `src-tauri/src/tray.rs`, `src-tauri/src/lib.rs`, `src-tauri/src/main.rs`
 
-- [ ] Implement all core modules and unit tests (covering all 5 Review Focus cases).
-- [ ] Run `cargo check --manifest-path src-tauri/Cargo.toml` and `cargo test --manifest-path src-tauri/Cargo.toml` once Rust + MSVC finish installing.
+- [x] Implement all core modules and unit tests (covering all 5 Review Focus cases).
+- [x] Run `cargo check --manifest-path src-tauri/Cargo.toml` and `cargo test --manifest-path src-tauri/Cargo.toml` once Rust + MSVC finish installing.
 
 ### Task 4: Desktop Integration Verification
 - [ ] Launch `npm run tauri dev` and verify live instance discovery, `wsl_state.json` follow/lock switching, Skill symlink/copy toggles, read-only conversation snapshots, tray hide/exit, and config bundle export/import.

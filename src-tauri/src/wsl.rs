@@ -182,6 +182,41 @@ fi
     }
 }
 
+pub fn wsl_inspect_skills_dir(
+    distro: &str,
+    skills_dir_linux: &str,
+) -> HashMap<String, (bool, String)> {
+    let script = r#"
+if [ -d "$1" ]; then
+  for e in "$1"/*; do
+    [ -e "$e" ] || [ -L "$e" ] || continue
+    name="$(basename "$e")"
+    if [ -L "$e" ]; then
+      printf '%s\tsymlink\t%s\n' "$name" "$(readlink "$e")"
+    elif [ -d "$e" ]; then
+      printf '%s\tdir\t\n' "$name"
+    fi
+  done
+fi
+"#;
+    let mut map = HashMap::new();
+    if let Ok(out) = wsl_run_sh(distro, script, &[skills_dir_linux]) {
+        for line in out.lines() {
+            let mut parts = line.splitn(3, '\t');
+            let Some(name) = parts.next() else {
+                continue;
+            };
+            if name.is_empty() {
+                continue;
+            }
+            let kind = parts.next().unwrap_or("dir");
+            let target = parts.next().unwrap_or("");
+            map.insert(name.to_string(), (kind == "symlink", target.to_string()));
+        }
+    }
+    map
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

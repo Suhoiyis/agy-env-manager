@@ -7,7 +7,7 @@ mod tray;
 mod wsl;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -19,13 +19,16 @@ use crate::config_io::{
     export_bundle, import_bundle, load_app_config, load_library_manifest, save_app_config,
     save_library_manifest, validate_instance_conflicts,
 };
-use crate::instances::{build_snapshot, launch_profile, start_background_monitor, stop_profile};
-use crate::models::{
-    AppConfig, AppSettingsPatch, AssetsMatrix, BootstrapState, BundleResult, ConversationDetail,
-    ConversationSummary, EnvPolicy, InstanceProfile, InstancesSnapshot, LibraryManifest,
-    RunningInstance, ToggleAssetRequest,
+use crate::instances::{
+    collect_live_environment, launch_profile, reconcile_instances, start_background_monitor,
+    stop_profile,
 };
-use crate::wsl::{hidden_command, normalize_win_path};
+use crate::models::{
+    AppConfig, AppSettingsPatch, AssetKind, AssetOrigin, AssetsMatrix, BootstrapState,
+    BundleResult, ConversationDetail, ConversationSummary, EnvPolicy, InstanceProfile,
+    InstancesSnapshot, LibraryManifest, RunningInstance, ToggleAssetRequest,
+};
+use crate::wsl::normalize_win_path;
 
 pub struct AppState {
     pub config: Arc<Mutex<AppConfig>>,
@@ -35,8 +38,9 @@ pub struct AppState {
 
 #[tauri::command]
 fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState, String> {
+    let (running, distros, wsl_err) = collect_live_environment();
     let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
-    let (snapshot, _, dirty) = build_snapshot(&mut cfg);
+    let (snapshot, _, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
     if dirty {
         let _ = save_app_config(&cfg);
     }
@@ -49,8 +53,9 @@ fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState, Str
 
 #[tauri::command]
 fn refresh_instances(state: State<'_, AppState>) -> Result<InstancesSnapshot, String> {
+    let (running, distros, wsl_err) = collect_live_environment();
     let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
-    let (snapshot, _, dirty) = build_snapshot(&mut cfg);
+    let (snapshot, _, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
     if dirty {
         let _ = save_app_config(&cfg);
     }
@@ -63,31 +68,40 @@ fn save_instance(
     state: State<'_, AppState>,
     mut profile: InstanceProfile,
 ) -> Result<InstancesSnapshot, String> {
-    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
-    let sys_home = assets_library::default_windows_home();
-    let is_existing = !profile.id.is_empty() && cfg.instances.iter().any(|i| i.id == profile.id);
-    validate_instance_conflicts(
-        &cfg.instances,
-        &profile,
-        if is_existing { Some(profile.id.as_str()) } else { None },
-        &sys_home,
-    )?;
+    {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let sys_home = assets_library::default_windows_home();
+        let is_existing = !profile.id.is_empty() && cfg.instances.iter().any(|i| i.id == profile.id);
+        validate_instance_conflicts(
+            &cfg.instances,
+            &profile,
+            if is_existing { Some(profile.id.as_str()) } else { None },
+            &sys_home,
+        )?;
 
-    if is_existing {
-        if let Some(slot) = cfg.instances.iter_mut().find(|i| i.id == profile.id) {
-            *slot = profile;
+        if is_existing {
+            if let Some(slot) = cfg.instances.iter_mut().find(|i| i.id == profile.id) {
+                *slot = profile;
+            }
+        } else {
+            profile.id = Uuid::new_v4().simple().to_string()[..8].to_string();
+            if profile.created_at.is_empty() {
+                profile.created_at = Local::now().to_rfc3339();
+            }
+            cfg.instances.push(profile);
         }
-    } else {
-        profile.id = Uuid::new_v4().simple().to_string()[..8].to_string();
-        if profile.created_at.is_empty() {
-            profile.created_at = Local::now().to_rfc3339();
-        }
-        cfg.instances.push(profile);
+
+        save_app_config(&cfg)?;
     }
-
-    save_app_config(&cfg)?;
-    let (snapshot, _, _) = build_snapshot(&mut cfg);
-    drop(cfg);
+    let (running, distros, wsl_err) = collect_live_environment();
+    let (snapshot, dirty_cfg) = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let (snap, _, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
+        (snap, if dirty { Some(cfg.clone()) } else { None })
+    };
+    if let Some(c) = dirty_cfg {
+        let _ = save_app_config(&c);
+    }
     tray::refresh_tray_menu(&app);
     Ok(snapshot)
 }
@@ -99,16 +113,19 @@ fn delete_instance(
     instance_id: String,
     delete_data: bool,
 ) -> Result<InstancesSnapshot, String> {
-    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
-    let target = cfg
-        .instances
-        .iter()
-        .find(|i| i.id == instance_id)
-        .cloned()
-        .ok_or_else(|| "未找到目标实例".to_string())?;
+    let target = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let target = cfg
+            .instances
+            .iter()
+            .find(|i| i.id == instance_id)
+            .cloned()
+            .ok_or_else(|| "未找到目标实例".to_string())?;
 
-    cfg.instances.retain(|i| i.id != instance_id);
-    save_app_config(&cfg)?;
+        cfg.instances.retain(|i| i.id != instance_id);
+        save_app_config(&cfg)?;
+        target
+    };
 
     if delete_data {
         let mut errors = Vec::new();
@@ -135,8 +152,15 @@ fn delete_instance(
         }
     }
 
-    let (snapshot, _, _) = build_snapshot(&mut cfg);
-    drop(cfg);
+    let (running, distros, wsl_err) = collect_live_environment();
+    let (snapshot, dirty_cfg) = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let (snap, _, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
+        (snap, if dirty { Some(cfg.clone()) } else { None })
+    };
+    if let Some(c) = dirty_cfg {
+        let _ = save_app_config(&c);
+    }
     tray::refresh_tray_menu(&app);
     Ok(snapshot)
 }
@@ -147,64 +171,87 @@ fn adopt_instance(
     state: State<'_, AppState>,
     running: RunningInstance,
 ) -> Result<InstancesSnapshot, String> {
-    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
-    let name = if running.distro.is_empty() {
-        "Windows-Instance".to_string()
-    } else {
-        format!("WSL-{}", running.distro)
-    };
-    let profile = InstanceProfile {
-        id: Uuid::new_v4().simple().to_string()[..8].to_string(),
-        name,
-        user_data_dir: running.user_data_dir,
-        env_policy: EnvPolicy::AutoFollow,
-        preferred_distro: running.distro.clone(),
-        last_seen_distro: if !running.state_distro.is_empty() {
-            running.state_distro
+    {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let name = if running.distro.is_empty() {
+            "Windows-Instance".to_string()
         } else {
-            running.distro
-        },
-        isolate_home: false,
-        isolate_user_profile: false,
-        home_dir: String::new(),
-        icon_path: String::new(),
-        created_at: Local::now().to_rfc3339(),
+            format!("WSL-{}", running.distro)
+        };
+        let profile = InstanceProfile {
+            id: Uuid::new_v4().simple().to_string()[..8].to_string(),
+            name,
+            user_data_dir: running.user_data_dir,
+            env_policy: EnvPolicy::AutoFollow,
+            preferred_distro: running.distro.clone(),
+            last_seen_distro: if !running.state_distro.is_empty() {
+                running.state_distro
+            } else {
+                running.distro
+            },
+            isolate_home: false,
+            isolate_user_profile: false,
+            home_dir: String::new(),
+            icon_path: String::new(),
+            created_at: Local::now().to_rfc3339(),
+        };
+        let sys_home = assets_library::default_windows_home();
+        validate_instance_conflicts(&cfg.instances, &profile, None, &sys_home)?;
+        cfg.instances.push(profile);
+        save_app_config(&cfg)?;
+    }
+    let (live_running, distros, wsl_err) = collect_live_environment();
+    let (snapshot, dirty_cfg) = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let (snap, _, dirty) = reconcile_instances(&mut cfg, live_running, distros, wsl_err);
+        (snap, if dirty { Some(cfg.clone()) } else { None })
     };
-    let sys_home = assets_library::default_windows_home();
-    validate_instance_conflicts(&cfg.instances, &profile, None, &sys_home)?;
-    cfg.instances.push(profile);
-    save_app_config(&cfg)?;
-    let (snapshot, _, _) = build_snapshot(&mut cfg);
-    drop(cfg);
+    if let Some(c) = dirty_cfg {
+        let _ = save_app_config(&c);
+    }
     tray::refresh_tray_menu(&app);
     Ok(snapshot)
 }
 
 #[tauri::command]
 fn launch_instance(state: State<'_, AppState>, instance_id: String) -> Result<InstancesSnapshot, String> {
+    let (cfg_snapshot, profile) = {
+        let cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let profile = cfg
+            .instances
+            .iter()
+            .find(|i| i.id == instance_id)
+            .cloned()
+            .ok_or_else(|| "未找到目标实例".to_string())?;
+        (cfg.clone(), profile)
+    };
+    launch_profile(&cfg_snapshot, &profile)?;
+    let (running, distros, wsl_err) = collect_live_environment();
     let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
-    let profile = cfg
-        .instances
-        .iter()
-        .find(|i| i.id == instance_id)
-        .cloned()
-        .ok_or_else(|| "未找到目标实例".to_string())?;
-    launch_profile(&cfg, &profile)?;
-    let (snapshot, _, _) = build_snapshot(&mut cfg);
+    let (snapshot, _, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
+    if dirty {
+        let _ = save_app_config(&cfg);
+    }
     Ok(snapshot)
 }
 
 #[tauri::command]
 fn stop_instance(state: State<'_, AppState>, instance_id: String) -> Result<InstancesSnapshot, String> {
+    let user_data_dir = {
+        let cfg = state.config.lock().map_err(|e| e.to_string())?;
+        cfg.instances
+            .iter()
+            .find(|i| i.id == instance_id)
+            .map(|i| i.user_data_dir.clone())
+            .ok_or_else(|| "未找到目标实例".to_string())?
+    };
+    stop_profile(&user_data_dir)?;
+    let (running, distros, wsl_err) = collect_live_environment();
     let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
-    let profile = cfg
-        .instances
-        .iter()
-        .find(|i| i.id == instance_id)
-        .cloned()
-        .ok_or_else(|| "未找到目标实例".to_string())?;
-    stop_profile(&profile.user_data_dir)?;
-    let (snapshot, _, _) = build_snapshot(&mut cfg);
+    let (snapshot, _, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
+    if dirty {
+        let _ = save_app_config(&cfg);
+    }
     Ok(snapshot)
 }
 
@@ -215,28 +262,41 @@ fn sync_instance_env(
     instance_id: String,
     action: String,
 ) -> Result<InstancesSnapshot, String> {
-    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
-    let idx = cfg
-        .instances
-        .iter()
-        .position(|i| i.id == instance_id)
-        .ok_or_else(|| "未找到目标实例".to_string())?;
+    let restart_target = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let idx = cfg
+            .instances
+            .iter()
+            .position(|i| i.id == instance_id)
+            .ok_or_else(|| "未找到目标实例".to_string())?;
 
-    if action == "adopt-live" {
-        let live = cfg.instances[idx].last_seen_distro.clone();
-        cfg.instances[idx].preferred_distro = live;
-        save_app_config(&cfg)?;
-    } else if action == "restart-locked" {
-        let profile = cfg.instances[idx].clone();
+        if action == "adopt-live" {
+            let live = cfg.instances[idx].last_seen_distro.clone();
+            cfg.instances[idx].preferred_distro = live;
+            save_app_config(&cfg)?;
+            None
+        } else if action == "restart-locked" {
+            Some((cfg.clone(), cfg.instances[idx].clone()))
+        } else {
+            return Err(format!("未知的同步动作：{action}"));
+        }
+    };
+
+    if let Some((cfg_snapshot, profile)) = restart_target {
         stop_profile(&profile.user_data_dir)?;
         std::thread::sleep(std::time::Duration::from_millis(700));
-        launch_profile(&cfg, &profile)?;
-    } else {
-        return Err(format!("未知的同步动作：{action}"));
+        launch_profile(&cfg_snapshot, &profile)?;
     }
 
-    let (snapshot, _, _) = build_snapshot(&mut cfg);
-    drop(cfg);
+    let (running, distros, wsl_err) = collect_live_environment();
+    let (snapshot, dirty_cfg) = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let (snap, _, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
+        (snap, if dirty { Some(cfg.clone()) } else { None })
+    };
+    if let Some(c) = dirty_cfg {
+        let _ = save_app_config(&c);
+    }
     tray::refresh_tray_menu(&app);
     Ok(snapshot)
 }
@@ -305,7 +365,7 @@ fn export_conversation_markdown(
 
 #[tauri::command]
 fn open_path_in_explorer(path: String) -> Result<(), String> {
-    hidden_command("explorer.exe")
+    std::process::Command::new("explorer.exe")
         .arg(&path)
         .spawn()
         .map_err(|e| format!("无法打开目录：{e}"))?;
@@ -354,22 +414,45 @@ fn import_config_bundle(
     state: State<'_, AppState>,
     source_path: String,
 ) -> Result<BootstrapState, String> {
-    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
-    let mut manifest = state.manifest.lock().map_err(|e| e.to_string())?;
-    let imported = import_bundle(&source_path, &cfg.library_root)?;
-    let lib_root = cfg.library_root.clone();
-    *cfg = imported.config;
-    cfg.library_root = lib_root;
-    *manifest = imported.library_manifest;
-    save_app_config(&cfg)?;
-    save_library_manifest(&cfg.library_root, &manifest)?;
-    let (snapshot, _, _) = build_snapshot(&mut cfg);
-    let cloned = cfg.clone();
-    drop(cfg);
-    drop(manifest);
+    let cloned = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let mut manifest = state.manifest.lock().map_err(|e| e.to_string())?;
+        let imported = import_bundle(&source_path, &cfg.library_root)?;
+        let lib_root = cfg.library_root.clone();
+        *cfg = imported.config;
+        cfg.library_root = lib_root;
+        let mut next_manifest = imported.library_manifest;
+        for item in &mut next_manifest.items {
+            if item.origin == AssetOrigin::Library {
+                let folder = if item.kind == AssetKind::Skill {
+                    "skills"
+                } else {
+                    "plugins"
+                };
+                item.source_path = PathBuf::from(&cfg.library_root)
+                    .join(folder)
+                    .join(&item.name)
+                    .to_string_lossy()
+                    .to_string();
+            }
+        }
+        *manifest = next_manifest;
+        save_app_config(&cfg)?;
+        save_library_manifest(&cfg.library_root, &manifest)?;
+        cfg.clone()
+    };
+    let (running, distros, wsl_err) = collect_live_environment();
+    let (snapshot, final_cfg, dirty) = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let (snap, _, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
+        (snap, cfg.clone(), dirty)
+    };
+    if dirty {
+        let _ = save_app_config(&final_cfg);
+    }
     tray::refresh_tray_menu(&app);
     Ok(BootstrapState {
-        config: cloned,
+        config: if dirty { final_cfg } else { cloned },
         instances: snapshot,
         is_preview_mode: false,
     })

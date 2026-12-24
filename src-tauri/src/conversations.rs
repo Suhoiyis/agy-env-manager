@@ -165,9 +165,18 @@ fn read_summaries_from_sqlite(env: &EnvTarget, agy_dir: &Path) -> Vec<Conversati
         let summary_col = pick(&["summary", "description", "snippet"]);
         let updated_col = pick(&["updated_at", "update_time", "last_modified", "modified_at"]);
 
-        let select_title = title_col.as_deref().unwrap_or("''");
-        let select_summary = summary_col.as_deref().unwrap_or("''");
-        let select_updated = updated_col.as_deref().unwrap_or("''");
+        let select_title = title_col
+            .as_ref()
+            .map(|c| format!("\"{c}\""))
+            .unwrap_or_else(|| "''".to_string());
+        let select_summary = summary_col
+            .as_ref()
+            .map(|c| format!("\"{c}\""))
+            .unwrap_or_else(|| "''".to_string());
+        let select_updated = updated_col
+            .as_ref()
+            .map(|c| format!("\"{c}\""))
+            .unwrap_or_else(|| "''".to_string());
         let sql = format!(
             "SELECT CAST(\"{id_col}\" AS TEXT), COALESCE(CAST({select_title} AS TEXT), ''), COALESCE(CAST({select_summary} AS TEXT), ''), COALESCE(CAST({select_updated} AS TEXT), '') FROM \"{table}\" LIMIT 500"
         );
@@ -277,6 +286,31 @@ fn scan_brain_fallback(env: &EnvTarget, agy_dir: &Path, existing_ids: &HashSet<S
     out
 }
 
+fn normalize_role(val: &Value) -> String {
+    if let Some(r) = val.get("role").and_then(|v| v.as_str()) {
+        return r.to_string();
+    }
+    match val.get("type").and_then(|v| v.as_str()) {
+        Some("USER_INPUT") => "user".to_string(),
+        Some("PLANNER_RESPONSE") => "assistant".to_string(),
+        Some("SYSTEM_MESSAGE") => "system".to_string(),
+        Some(other) => other.to_string(),
+        None => "event".to_string(),
+    }
+}
+
+fn clean_user_request_text(raw: &str) -> String {
+    let start_tag = "<USER_REQUEST>";
+    let end_tag = "</USER_REQUEST>";
+    if let Some(start_idx) = raw.find(start_tag) {
+        let after_start = &raw[start_idx + start_tag.len()..];
+        if let Some(end_idx) = after_start.find(end_tag) {
+            return after_start[..end_idx].trim().to_string();
+        }
+    }
+    raw.trim().to_string()
+}
+
 fn read_transcript_preview(path: &Path) -> (String, usize) {
     let file = match File::open(path) {
         Ok(f) => f,
@@ -291,7 +325,16 @@ fn read_transcript_preview(path: &Path) -> (String, usize) {
         count += 1;
         if first.is_empty() {
             if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                let text = extract_message_content(&v);
+                let role = normalize_role(&v);
+                if role.eq_ignore_ascii_case("system") {
+                    continue;
+                }
+                let raw_text = extract_message_content(&v);
+                let text = if role.eq_ignore_ascii_case("user") {
+                    clean_user_request_text(&raw_text)
+                } else {
+                    raw_text
+                };
                 if !text.trim().is_empty() {
                     first = text.trim().replace('\n', " ");
                 }
@@ -402,19 +445,24 @@ pub fn get_conversation_detail(
                 continue;
             }
             let (role, timestamp, raw_content) = match serde_json::from_str::<Value>(&line) {
-                Ok(v) => (
-                    v.get("role")
-                        .or_else(|| v.get("type"))
-                        .and_then(|r| r.as_str())
-                        .unwrap_or("event")
-                        .to_string(),
-                    v.get("timestamp")
-                        .or_else(|| v.get("created_at"))
-                        .and_then(|t| t.as_str())
-                        .unwrap_or("")
-                        .to_string(),
-                    extract_message_content(&v),
-                ),
+                Ok(v) => {
+                    let role = normalize_role(&v);
+                    let raw = extract_message_content(&v);
+                    let cleaned = if role.eq_ignore_ascii_case("user") {
+                        clean_user_request_text(&raw)
+                    } else {
+                        raw
+                    };
+                    (
+                        role,
+                        v.get("timestamp")
+                            .or_else(|| v.get("created_at"))
+                            .and_then(|t| t.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        cleaned,
+                    )
+                }
                 Err(_) => ("raw".to_string(), String::new(), line),
             };
             let truncated = raw_content.chars().count() > MAX_CHARS;
@@ -553,5 +601,30 @@ mod tests {
 
         let _ = fs::remove_dir_all(&tmp);
         let _ = fs::remove_dir_all(snapshot_dir_for_env(&env.key));
+    }
+
+    #[test]
+    fn cleans_user_request_and_skips_system_messages_in_preview() {
+        let raw = "<USER_REQUEST>\nHello world\n</USER_REQUEST>\n<ADDITIONAL_METADATA>ignored</ADDITIONAL_METADATA>";
+        assert_eq!(clean_user_request_text(raw), "Hello world");
+        assert_eq!(clean_user_request_text("  plain prompt  "), "plain prompt");
+
+        let tmp = std::env::temp_dir().join(format!("agy-preview-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let transcript = tmp.join("transcript.jsonl");
+        fs::write(
+            &transcript,
+            concat!(
+                "{\"type\":\"SYSTEM_MESSAGE\",\"content\":\"sys noise\"}\n",
+                "{\"type\":\"USER_INPUT\",\"content\":\"<USER_REQUEST>\\nBuild Tauri app\\n</USER_REQUEST>\\n<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>\"}\n",
+                "{\"type\":\"PLANNER_RESPONSE\",\"content\":\"Sure!\"}\n"
+            ),
+        )
+        .unwrap();
+
+        let (preview, count) = read_transcript_preview(&transcript);
+        assert_eq!(count, 3);
+        assert_eq!(preview, "Build Tauri app");
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

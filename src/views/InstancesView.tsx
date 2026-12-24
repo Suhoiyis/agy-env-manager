@@ -1,28 +1,30 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
-  Edit3,
+  ChevronRight,
+  FolderOpen,
   Lock,
-  Play,
+  Monitor,
   Plus,
-  RefreshCw,
-  Square,
+  Search,
+  Terminal,
   Trash2,
   Unlock,
 } from 'lucide-react';
 import type {
+  EnvPolicy,
   InstanceProfile,
   InstancesSnapshot,
   RunningInstance,
 } from '../types/models';
+import { pickDirectory } from '../api/bridge';
 import { EnvBadge } from '../components/EnvBadge';
+import { SegmentedControl } from '../components/SegmentedControl';
 import { InstanceModal } from '../components/InstanceModal';
 import { DeleteInstanceModal } from '../components/DeleteInstanceModal';
 
 interface InstancesViewProps {
   snapshot: InstancesSnapshot;
   profilesRoot: string;
-  onRefresh: () => Promise<void>;
   onSaveProfile: (profile: InstanceProfile) => Promise<void>;
   onDeleteProfile: (instanceId: string, deleteData: boolean) => Promise<void>;
   onAdopt: (running: RunningInstance) => Promise<void>;
@@ -31,10 +33,171 @@ interface InstancesViewProps {
   onSyncEnv: (instanceId: string, action: 'adopt-live' | 'restart-locked') => Promise<void>;
 }
 
+function InlineInstanceEditor({
+  profile,
+  wslDistros,
+  profilesRoot,
+  onSave,
+  onRequestDelete,
+}: {
+  profile: InstanceProfile;
+  wslDistros: string[];
+  profilesRoot: string;
+  onSave: (p: InstanceProfile) => Promise<void>;
+  onRequestDelete: () => void;
+}) {
+  const [name, setName] = useState(profile.name);
+  const [preferredDistro, setPreferredDistro] = useState(profile.preferredDistro);
+  const [envPolicy, setEnvPolicy] = useState<EnvPolicy>(profile.envPolicy);
+  const [userDataDir, setUserDataDir] = useState(profile.userDataDir);
+  const [isolateHome, setIsolateHome] = useState(profile.isolateHome);
+  const [homeDir, setHomeDir] = useState(profile.homeDir || `${profile.userDataDir}\\Home`);
+  const [isolateUserProfile, setIsolateUserProfile] = useState(profile.isolateUserProfile);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setName(profile.name);
+    setPreferredDistro(profile.preferredDistro);
+    setEnvPolicy(profile.envPolicy);
+    setUserDataDir(profile.userDataDir);
+    setIsolateHome(profile.isolateHome);
+    setHomeDir(profile.homeDir || `${profile.userDataDir}\\Home`);
+    setIsolateUserProfile(profile.isolateUserProfile);
+  }, [profile]);
+
+  const distroOptions = [...wslDistros];
+  if (preferredDistro && !distroOptions.includes(preferredDistro)) {
+    distroOptions.push(preferredDistro);
+  }
+
+  async function handleSubmit() {
+    setSaving(true);
+    try {
+      await onSave({
+        ...profile,
+        name: name.trim() || profile.name,
+        preferredDistro,
+        envPolicy,
+        userDataDir: userDataDir.trim(),
+        isolateHome,
+        homeDir: isolateHome ? homeDir.trim() : '',
+        isolateUserProfile: isolateHome ? isolateUserProfile : false,
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="exp-body">
+      <div className="exp-grid">
+        <span className="exp-label">名称</span>
+        <input className="field-input" value={name} onChange={(e) => setName(e.target.value)} />
+
+        <span className="exp-label">目标环境</span>
+        <select
+          className="field-select"
+          value={preferredDistro}
+          onChange={(e) => setPreferredDistro(e.target.value)}
+        >
+          <option value="">本地 Windows</option>
+          {distroOptions.map((d) => (
+            <option key={d} value={d}>WSL: {d}</option>
+          ))}
+        </select>
+
+        <span className="exp-label">切换策略</span>
+        <div>
+          <SegmentedControl
+            variant="compact"
+            value={envPolicy}
+            onChange={setEnvPolicy}
+            options={[
+              { value: 'auto-follow', label: '自动跟随' },
+              { value: 'locked', label: '锁定环境' },
+            ]}
+          />
+        </div>
+
+        <span className="exp-label">User Data</span>
+        <div className="inline-path">
+          <input
+            className="field-input mono"
+            value={userDataDir}
+            onChange={(e) => setUserDataDir(e.target.value)}
+          />
+          <button
+            type="button"
+            className="browse-btn"
+            title="浏览目录"
+            onClick={async () => {
+              const p = await pickDirectory(userDataDir || profilesRoot);
+              if (p) setUserDataDir(p);
+            }}
+          >
+            <FolderOpen size={14} />
+          </button>
+        </div>
+
+        <span className="exp-label">多开隔离</span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={isolateHome}
+              onChange={(e) => setIsolateHome(e.target.checked)}
+            />
+            <span>启用独立 HOME（仅同环境多开时开启）</span>
+          </label>
+          {isolateHome && (
+            <>
+              <div className="inline-path">
+                <input
+                  className="field-input mono"
+                  value={homeDir}
+                  onChange={(e) => setHomeDir(e.target.value)}
+                  placeholder="隔离 Home 目录"
+                />
+                <button
+                  type="button"
+                  className="browse-btn"
+                  title="浏览目录"
+                  onClick={async () => {
+                    const p = await pickDirectory(homeDir || profilesRoot);
+                    if (p) setHomeDir(p);
+                  }}
+                >
+                  <FolderOpen size={14} />
+                </button>
+              </div>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={isolateUserProfile}
+                  onChange={(e) => setIsolateUserProfile(e.target.checked)}
+                />
+                <span className="warn-line">同时隔离 USERPROFILE（谨慎）</span>
+              </label>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="exp-foot">
+        <button type="button" className="text-btn" style={{ color: 'var(--red)' }} onClick={onRequestDelete}>
+          <Trash2 size={13} /> 移除实例
+        </button>
+        <button type="button" className="pill-btn primary sm" onClick={handleSubmit} disabled={saving}>
+          {saving ? '保存中…' : '保存更改'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function InstancesView({
   snapshot,
   profilesRoot,
-  onRefresh,
   onSaveProfile,
   onDeleteProfile,
   onAdopt,
@@ -42,226 +205,258 @@ export function InstancesView({
   onStop,
   onSyncEnv,
 }: InstancesViewProps) {
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState<InstanceProfile | null>(null);
+  const [query, setQuery] = useState('');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const [deleting, setDeleting] = useState<InstanceProfile | null>(null);
+  const [stuck, setStuck] = useState(false);
 
-  function openNew() {
-    setEditing(null);
-    setModalOpen(true);
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return snapshot.managed;
+    return snapshot.managed.filter((item) => {
+      const p = item.profile;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        item.liveDistro.toLowerCase().includes(q) ||
+        p.userDataDir.toLowerCase().includes(q)
+      );
+    });
+  }, [snapshot.managed, query]);
+
+  async function handleInlineSave(updated: InstanceProfile) {
+    await onSaveProfile(updated);
+    setFlashId(updated.id);
+    window.setTimeout(() => setFlashId((cur) => (cur === updated.id ? null : cur)), 1100);
   }
 
-  function openEdit(profile: InstanceProfile) {
-    setEditing(profile);
-    setModalOpen(true);
-  }
-
-  async function togglePolicy(profile: InstanceProfile) {
-    await onSaveProfile({
+  async function togglePolicy(profile: InstanceProfile, e: React.MouseEvent) {
+    e.stopPropagation();
+    await handleInlineSave({
       ...profile,
       envPolicy: profile.envPolicy === 'auto-follow' ? 'locked' : 'auto-follow',
     });
   }
 
   return (
-    <>
-      <div className="view-header">
-        <div>
-          <h1 className="view-title">实例与环境</h1>
-          <p className="view-desc">接管运行中的 Antigravity 实例，实时追踪所处环境并按策略自动跟随或锁定。</p>
+    <main
+      className="view"
+      onScroll={(e) => setStuck(e.currentTarget.scrollTop > 4)}
+    >
+      <div className={`view-bar ${stuck ? 'stuck' : ''}`}>
+        <div className="view-bar-left">
+          <div className="pm-find">
+            <Search size={13} />
+            <input
+              type="search"
+              placeholder="搜索实例、环境或目录"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
         </div>
-        <div className="view-actions">
-          <button type="button" className="btn" onClick={onRefresh}>
-            <RefreshCw size={14} /> 刷新
-          </button>
-          <button type="button" className="btn btn-primary" onClick={openNew}>
-            <Plus size={14} /> 新建实例
+        <div className="view-bar-right">
+          <button type="button" className="pill-btn primary" onClick={() => setCreateOpen(true)}>
+            <Plus size={13} /> 新建实例
           </button>
         </div>
       </div>
 
-      <div className="view-scroll">
-        {snapshot.wslError && (
-          <div className="banner banner-warn">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <AlertTriangle size={15} />
-              <span>WSL 枚举异常：{snapshot.wslError}</span>
-            </div>
-          </div>
-        )}
+      {snapshot.wslError && (
+        <div className="notice-bar warn">
+          <i className="dot" />
+          <span>WSL 枚举异常：{snapshot.wslError}</span>
+        </div>
+      )}
 
-        {snapshot.unmanaged.length > 0 && (
-          <div className="banner banner-info" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-            <div style={{ fontWeight: 600 }}>
-              发现 {snapshot.unmanaged.length} 个未纳管的运行中实例
-            </div>
-            <div className="unmanaged-list">
-              {snapshot.unmanaged.map((item) => (
-                <div className="unmanaged-row" key={`${item.pid}-${item.userDataDir}`}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                    <span className="status-dot run" />
-                    <span className="mono">PID {item.pid}</span>
-                    <EnvBadge distro={item.stateDistro || item.distro} />
-                    <span className="mono path-cell" title={item.userDataDir}>{item.userDataDir}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => onAdopt(item)}
-                  >
-                    一键纳管
-                  </button>
-                </div>
-              ))}
-            </div>
+      {snapshot.unmanaged.length > 0 && (
+        <>
+          <div className="section-head">
+            <h2>发现未纳管实例</h2>
+            <span className="note">{snapshot.unmanaged.length}</span>
           </div>
-        )}
-
-        <div className="data-table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>实例名称</th>
-                <th>状态</th>
-                <th>当前环境</th>
-                <th>切换策略</th>
-                <th>隔离模式</th>
-                <th>User Data 目录</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {snapshot.managed.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="empty-state">
-                    暂未纳管任何实例。你可以点击上方「新建实例」，或从发现的运行实例中一键纳管。
-                  </td>
-                </tr>
-              ) : (
-                snapshot.managed.map((item) => {
-                  const { profile } = item;
-                  return (
-                    <tr key={profile.id}>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{profile.name}</div>
-                        {item.cdpPort && (
-                          <div className="mono hint-text">CDP :{item.cdpPort}</div>
-                        )}
-                      </td>
-                      <td>
-                        <span className={`badge ${item.running ? 'badge-run' : 'badge-stop'}`}>
-                          <span className={`status-dot ${item.running ? 'run' : 'stop'}`} />
-                          {item.running ? `运行中 ${item.pid ?? ''}` : '未运行'}
+          <div className="list">
+            {snapshot.unmanaged.map((item) => {
+              const live = item.stateDistro || item.distro;
+              return (
+                <div className="list-item" key={`${item.pid}-${item.userDataDir}`}>
+                  <div className="row">
+                    <div className="row-glyph">
+                      {live ? <Terminal size={15} /> : <Monitor size={15} />}
+                      <span className="live-dot" />
+                    </div>
+                    <div className="row-who">
+                      <div className="row-title-line">
+                        <span className="row-name">运行中实例</span>
+                        <EnvBadge distro={live} />
+                        <span className="mono hint-line">PID {item.pid}</span>
+                        {item.cdpPort && <span className="mono hint-line">:{item.cdpPort}</span>}
+                      </div>
+                      <div className="row-sub mono">
+                        <span className="row-sub-path" title={item.userDataDir}>
+                          {item.userDataDir}
                         </span>
-                      </td>
-                      <td>
-                        <EnvBadge distro={item.liveDistro} />
-                        {item.envMismatch && (
-                          <div className="mismatch-box">
-                            <span>已偏离锁定环境：{profile.preferredDistro || 'Windows'}</span>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => onSyncEnv(profile.id, 'adopt-live')}
-                            >
-                              同步为当前环境
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => onSyncEnv(profile.id, 'restart-locked')}
-                            >
-                              按锁定环境重启
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => togglePolicy(profile)}
-                          title="点击切换自动跟随/锁定"
-                        >
-                          {profile.envPolicy === 'locked' ? (
-                            <>
-                              <Lock size={12} /> 锁定
-                            </>
-                          ) : (
-                            <>
-                              <Unlock size={12} /> 自动跟随
-                            </>
-                          )}
-                        </button>
-                      </td>
-                      <td>
-                        {profile.isolateHome ? (
-                          <span className="badge badge-iso">
-                            {profile.isolateUserProfile ? 'HOME+UP' : '独立 HOME'}
-                          </span>
-                        ) : (
-                          <span className="badge badge-neutral">环境默认</span>
-                        )}
-                      </td>
-                      <td className="mono path-cell" title={profile.userDataDir}>
-                        {profile.userDataDir}
-                      </td>
-                      <td>
-                        <div className="row-actions">
-                          {item.running ? (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => onStop(profile.id)}
-                              title="停止实例"
-                            >
-                              <Square size={12} /> 停止
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              onClick={() => onLaunch(profile.id)}
-                              title="启动实例"
-                            >
-                              <Play size={12} /> 启动
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            onClick={() => openEdit(profile)}
-                            aria-label="编辑"
-                            title="编辑"
-                          >
-                            <Edit3 size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-ghost"
-                            onClick={() => setDeleting(profile)}
-                            aria-label="删除"
-                            title="删除"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                      </div>
+                    </div>
+                    <div className="row-acts">
+                      <button
+                        type="button"
+                        className="pill-btn ring sm"
+                        onClick={() => onAdopt(item)}
+                      >
+                        一键纳管
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      <div className="section-head">
+        <h2>已纳管实例</h2>
+        <span className="note">{filtered.length}</span>
       </div>
 
-      {modalOpen && (
+      <div className="list">
+        {filtered.length === 0 ? (
+          <div className="empty-state">
+            {query ? '没有匹配的实例。' : '暂未纳管实例，点击右上角「新建实例」开始配置。'}
+          </div>
+        ) : (
+          filtered.map((item) => {
+            const { profile } = item;
+            const isOpen = expandedId === profile.id;
+            const isFlashing = flashId === profile.id;
+
+            return (
+              <div className="list-item" key={profile.id}>
+                <div
+                  className={`row clickable ${isOpen ? 'open' : ''} ${isFlashing ? 'flash' : ''}`}
+                  onClick={() => setExpandedId(isOpen ? null : profile.id)}
+                >
+                  <div className="row-glyph">
+                    {item.liveDistro ? <Terminal size={15} /> : <Monitor size={15} />}
+                    <span className={`live-dot ${item.running ? '' : 'off'}`} />
+                  </div>
+
+                  <div className="row-who">
+                    <div className="row-title-line">
+                      <span className="row-name">{profile.name}</span>
+                      <EnvBadge distro={item.liveDistro} isolated={profile.isolateHome} />
+                      {item.running && (
+                        <>
+                          <span className="mono hint-line">PID {item.pid}</span>
+                          {item.cdpPort && <span className="mono hint-line">CDP {item.cdpPort}</span>}
+                        </>
+                      )}
+                      {item.envMismatch && (
+                        <span className="drift-pill">
+                          偏离锁定：{profile.preferredDistro || 'Windows'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="row-sub">
+                      <span className="row-sub-path mono" title={profile.userDataDir}>
+                        {profile.userDataDir}
+                      </span>
+                      {item.envMismatch && (
+                        <span
+                          style={{ display: 'inline-flex', gap: 6, flexShrink: 0 }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            className="text-btn accent"
+                            onClick={() => onSyncEnv(profile.id, 'adopt-live')}
+                          >
+                            同步
+                          </button>
+                          <button
+                            type="button"
+                            className="text-btn accent"
+                            onClick={() => onSyncEnv(profile.id, 'restart-locked')}
+                          >
+                            切回
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="row-acts" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className="text-btn"
+                      onClick={(e) => togglePolicy(profile, e)}
+                      title="点击切换自动跟随 / 锁定"
+                    >
+                      {profile.envPolicy === 'locked' ? (
+                        <>
+                          <Lock size={12} /> 锁定
+                        </>
+                      ) : (
+                        <>
+                          <Unlock size={12} /> 自动
+                        </>
+                      )}
+                    </button>
+
+                    {item.running ? (
+                      <button
+                        type="button"
+                        className="pill-btn sm"
+                        onClick={() => onStop(profile.id)}
+                      >
+                        停止
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="pill-btn ring sm"
+                        onClick={() => onLaunch(profile.id)}
+                      >
+                        启动
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      className={`row-chev ${isOpen ? 'open' : ''}`}
+                      onClick={() => setExpandedId(isOpen ? null : profile.id)}
+                      aria-label={isOpen ? '收起配置' : '展开配置'}
+                    >
+                      <ChevronRight size={15} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className={`exp-wrap ${isOpen ? 'open' : ''}`}>
+                  <div className="exp-inner">
+                    <InlineInstanceEditor
+                      profile={profile}
+                      wslDistros={snapshot.wslDistros}
+                      profilesRoot={profilesRoot}
+                      onSave={handleInlineSave}
+                      onRequestDelete={() => setDeleting(profile)}
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {createOpen && (
         <InstanceModal
-          existing={editing}
+          existing={null}
           wslDistros={snapshot.wslDistros}
           profilesRoot={profilesRoot}
-          onClose={() => setModalOpen(false)}
+          onClose={() => setCreateOpen(false)}
           onSave={onSaveProfile}
         />
       )}
@@ -273,9 +468,10 @@ export function InstancesView({
           onConfirm={async (deleteData) => {
             await onDeleteProfile(deleting.id, deleteData);
             setDeleting(null);
+            if (expandedId === deleting.id) setExpandedId(null);
           }}
         />
       )}
-    </>
+    </main>
   );
 }

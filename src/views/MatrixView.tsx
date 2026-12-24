@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArchiveRestore, RefreshCw, Search } from 'lucide-react';
+import { ChevronRight, Puzzle, Search, Sparkles } from 'lucide-react';
 import type {
   AssetKind,
   AssetOrigin,
@@ -8,30 +8,41 @@ import type {
   ToggleAssetRequest,
 } from '../types/models';
 import { EnvBadge } from '../components/EnvBadge';
+import { SegmentedControl } from '../components/SegmentedControl';
 
 interface MatrixViewProps {
   matrix: AssetsMatrix;
   defaultWslMountMode: MountMode;
-  onRefresh: () => Promise<void>;
   onToggle: (request: ToggleAssetRequest) => Promise<void>;
   onIngest: (assetId: string) => Promise<void>;
 }
 
 const ORIGIN_LABEL: Record<AssetOrigin, string> = {
-  library: '总库托管',
-  external: '外部托管',
-  'auto-sync': '官方同步',
+  library: '总库',
+  external: '外部',
+  'auto-sync': '自动同步',
 };
 
 export function MatrixView({
   matrix,
   defaultWslMountMode,
-  onRefresh,
   onToggle,
   onIngest,
 }: MatrixViewProps) {
   const [kindFilter, setKindFilter] = useState<'all' | AssetKind>('all');
   const [query, setQuery] = useState('');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [stuck, setStuck] = useState(false);
+
+  const counts = useMemo(() => {
+    let skills = 0;
+    let plugins = 0;
+    for (const r of matrix.rows) {
+      if (r.kind === 'skill') skills++;
+      else plugins++;
+    }
+    return { all: matrix.rows.length, skill: skills, plugin: plugins };
+  }, [matrix.rows]);
 
   const filteredRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -43,208 +54,216 @@ export function MatrixView({
   }, [matrix.rows, kindFilter, query]);
 
   return (
-    <>
-      <div className="view-header">
-        <div>
-          <h1 className="view-title">插件与 Skills 矩阵</h1>
-          <p className="view-desc">非侵入式独立总库管理。WSL Skill 默认按单目录软链挂载，外部已有条目只读识别不抢占。</p>
+    <main className="view" onScroll={(e) => setStuck(e.currentTarget.scrollTop > 4)}>
+      <div className={`view-bar ${stuck ? 'stuck' : ''}`}>
+        <div className="view-bar-left">
+          <SegmentedControl
+            value={kindFilter}
+            onChange={setKindFilter}
+            ariaLabel="筛选资产类型"
+            options={[
+              { value: 'all', label: '全部', count: counts.all },
+              { value: 'skill', label: 'Skills', count: counts.skill },
+              { value: 'plugin', label: '插件', count: counts.plugin },
+            ]}
+          />
         </div>
-        <div className="view-actions">
-          <button type="button" className="btn" onClick={onRefresh}>
-            <RefreshCw size={14} /> 刷新扫描
-          </button>
+        <div className="view-bar-right">
+          <div className="pm-find">
+            <Search size={13} />
+            <input
+              type="search"
+              placeholder="搜索名称或来源"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
         </div>
       </div>
 
-      <div className="view-scroll">
-        <div className="toolbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div className="segmented" role="tablist">
-              <button
-                type="button"
-                className={kindFilter === 'all' ? 'active' : ''}
-                onClick={() => setKindFilter('all')}
-              >
-                全部 ({matrix.rows.length})
-              </button>
-              <button
-                type="button"
-                className={kindFilter === 'skill' ? 'active' : ''}
-                onClick={() => setKindFilter('skill')}
-              >
-                Skills
-              </button>
-              <button
-                type="button"
-                className={kindFilter === 'plugin' ? 'active' : ''}
-                onClick={() => setKindFilter('plugin')}
-              >
-                插件
-              </button>
-            </div>
-            <div className="search-box">
-              <Search size={14} />
-              <input
-                className="input"
-                placeholder="筛选名称或来源"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </div>
-          </div>
-          <span className="hint-text">
-            默认 WSL 挂载方式：{defaultWslMountMode === 'symlink' ? '软链' : '实体复制'}
-          </span>
-        </div>
+      <div className="section-head">
+        <h2>非侵入式资产总库</h2>
+        <span className="note">
+          默认 WSL Skill 挂载：{defaultWslMountMode === 'symlink' ? '软链' : '实体复制'}
+        </span>
+      </div>
 
-        <div className="data-table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th className="sticky-col" style={{ minWidth: 250 }}>资产</th>
-                {matrix.environments.map((env) => (
-                  <th key={env.key}>
-                    <EnvBadge
-                      distro={env.kind === 'windows' ? '' : env.distro || env.label}
-                      isolated={env.kind === 'isolated-home'}
-                    />
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {filteredRows.length === 0 ? (
-                <tr>
-                  <td colSpan={matrix.environments.length + 1} className="empty-state">
-                    没有匹配的插件或 Skill。
-                  </td>
-                </tr>
-              ) : (
-                filteredRows.map((row) => (
-                  <tr key={row.id}>
-                    <td className="sticky-col">
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                        <div>
-                          <div style={{ fontWeight: 600 }}>
-                            {row.name}
-                            {row.version && (
-                              <span className="hint-text mono" style={{ marginLeft: 6 }}>
-                                v{row.version}
-                              </span>
-                            )}
-                          </div>
-                          <div style={{ display: 'flex', gap: 5, marginTop: 3 }}>
-                            <span className="badge badge-neutral">
-                              {row.kind === 'skill' ? 'Skill' : '插件'}
-                            </span>
-                            <span
-                              className={`badge ${
-                                row.origin === 'library'
-                                  ? 'badge-win'
-                                  : row.origin === 'external'
-                                    ? 'badge-warn'
-                                    : 'badge-arch'
-                              }`}
-                            >
-                              {ORIGIN_LABEL[row.origin]}
-                            </span>
-                          </div>
-                        </div>
-                        {row.origin === 'external' && (
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => onIngest(row.id)}
-                            title="复制收纳进总库（不改动外部原目录）"
-                          >
-                            <ArchiveRestore size={12} /> 收纳
-                          </button>
-                        )}
-                      </div>
-                    </td>
+      <div className="list">
+        {filteredRows.length === 0 ? (
+          <div className="empty-state">没有匹配的插件或 Skill。</div>
+        ) : (
+          filteredRows.map((row) => {
+            const isOpen = expandedId === row.id;
+            return (
+              <div className="list-item" key={row.id}>
+                <div
+                  className={`row clickable ${isOpen ? 'open' : ''}`}
+                  onClick={() => setExpandedId(isOpen ? null : row.id)}
+                >
+                  <div className="row-glyph">
+                    {row.kind === 'skill' ? <Sparkles size={15} /> : <Puzzle size={15} />}
+                  </div>
 
+                  <div className="row-who">
+                    <div className="row-title-line">
+                      <span className="row-name">{row.name}</span>
+                      {row.version && (
+                        <span className="mono hint-line">v{row.version}</span>
+                      )}
+                      <span className={`origin-chip ${row.origin}`}>
+                        {ORIGIN_LABEL[row.origin]}
+                      </span>
+                    </div>
+                    <div className="row-sub">
+                      <span className="row-sub-path mono" title={row.sourcePath}>
+                        {row.sourcePath}
+                      </span>
+                      {row.origin === 'external' && (
+                        <button
+                          type="button"
+                          className="text-btn accent"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void onIngest(row.id);
+                          }}
+                          title="复制收纳进总库（不动原目录）"
+                        >
+                          收纳进总库
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="env-toggles" onClick={(e) => e.stopPropagation()}>
                     {matrix.environments.map((env) => {
-                      const cell = row.cells[env.key] ?? {
-                        enabled: false,
-                        present: false,
-                        disabledStaged: false,
-                        mountMode: defaultWslMountMode,
-                        isSymlink: false,
-                        symlinkTarget: '',
-                        managedByExternal: false,
-                        blockedReason: null,
-                      };
-                      const blocked = Boolean(cell.blockedReason);
-                      const isWslSkill = row.kind === 'skill' && env.kind === 'wsl';
-                      const nextMode: MountMode = cell.mountMode === 'symlink' ? 'copy' : 'symlink';
+                      const cell = row.cells[env.key];
+                      const enabled = Boolean(cell?.enabled);
+                      const blocked = Boolean(cell?.blockedReason);
+                      const mode = cell?.mountMode ?? defaultWslMountMode;
+                      const showMode = enabled && row.kind === 'skill' && env.kind === 'wsl';
 
                       return (
-                        <td key={env.key}>
-                          <div className="matrix-cell">
-                            <div className="matrix-cell-top">
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={cell.enabled}
-                                aria-label={`${row.name} 在 ${env.label} 中${cell.enabled ? '关闭' : '开启'}`}
-                                className={`switch ${cell.enabled ? 'checked' : ''}`}
-                                disabled={blocked}
-                                title={cell.blockedReason ?? undefined}
-                                onClick={() =>
-                                  onToggle({
-                                    assetId: row.id,
-                                    envKey: env.key,
-                                    enabled: !cell.enabled,
-                                    mountMode: cell.mountMode,
-                                  })
-                                }
-                              >
-                                <span className="switch-thumb" />
-                              </button>
-                              {blocked ? (
-                                <span className="hint-text">仅限 Windows</span>
-                              ) : isWslSkill ? (
-                                <button
-                                  type="button"
-                                  className="matrix-mode-btn"
-                                  onClick={() =>
-                                    onToggle({
-                                      assetId: row.id,
-                                      envKey: env.key,
-                                      enabled: cell.enabled,
-                                      mountMode: nextMode,
-                                    })
-                                  }
-                                  title="点击切换软链 / 实体复制"
-                                >
-                                  {cell.mountMode === 'symlink' ? '软链' : '复制'}
-                                </button>
-                              ) : (
-                                <span className="hint-text">
-                                  {cell.managedByExternal
-                                    ? '外部'
-                                    : row.origin === 'auto-sync'
-                                      ? '自动同步'
-                                      : cell.enabled
-                                        ? '已启用'
-                                        : '未启用'}
-                                </span>
-                              )}
-                            </div>
-                            {cell.disabledStaged && (
-                              <span className="hint-text">已暂存 (.skills-disabled)</span>
-                            )}
-                          </div>
-                        </td>
+                        <button
+                          key={env.key}
+                          type="button"
+                          disabled={blocked}
+                          className={`env-toggle-chip ${enabled ? 'on' : ''} ${blocked ? 'blocked' : ''}`}
+                          title={
+                            cell?.blockedReason ??
+                            `${row.name} · ${env.label}：点击${enabled ? '无损停用' : '启用'}`
+                          }
+                          onClick={() =>
+                            void onToggle({
+                              assetId: row.id,
+                              envKey: env.key,
+                              enabled: !enabled,
+                              mountMode: mode,
+                            })
+                          }
+                        >
+                          <span className="dot" />
+                          <span>{env.label}</span>
+                          {showMode && (
+                            <span className="mode-tag">
+                              {mode === 'symlink' ? '链' : '复'}
+                            </span>
+                          )}
+                        </button>
                       );
                     })}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+
+                    <button
+                      type="button"
+                      className={`row-chev ${isOpen ? 'open' : ''}`}
+                      onClick={() => setExpandedId(isOpen ? null : row.id)}
+                      aria-label={isOpen ? '收起详情' : '展开详情'}
+                    >
+                      <ChevronRight size={15} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className={`exp-wrap ${isOpen ? 'open' : ''}`}>
+                  <div className="exp-inner">
+                    <div className="exp-body">
+                      {matrix.environments.map((env) => {
+                        const cell = row.cells[env.key];
+                        const enabled = Boolean(cell?.enabled);
+                        const blocked = Boolean(cell?.blockedReason);
+                        const mode: MountMode = cell?.mountMode ?? defaultWslMountMode;
+                        const isWslSkill = row.kind === 'skill' && env.kind === 'wsl';
+
+                        return (
+                          <div className="matrix-env-detail" key={env.key}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                              <EnvBadge
+                                distro={env.kind === 'windows' ? '' : env.distro || env.label}
+                                isolated={env.kind === 'isolated-home'}
+                              />
+                              <span className="hint-line mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {blocked
+                                  ? cell?.blockedReason
+                                  : cell?.isSymlink
+                                    ? `→ ${cell.symlinkTarget}`
+                                    : cell?.disabledStaged
+                                      ? '已暂存 (.skills-disabled)'
+                                      : cell?.managedByExternal
+                                        ? '外部托管目录'
+                                        : enabled
+                                          ? '已启用'
+                                          : '未启用'}
+                              </span>
+                            </div>
+
+                            {!blocked && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                                {isWslSkill && (
+                                  <SegmentedControl
+                                    variant="compact"
+                                    value={mode}
+                                    onChange={(nextMode) =>
+                                      void onToggle({
+                                        assetId: row.id,
+                                        envKey: env.key,
+                                        enabled,
+                                        mountMode: nextMode,
+                                      })
+                                    }
+                                    options={[
+                                      { value: 'symlink', label: '软链' },
+                                      { value: 'copy', label: '复制' },
+                                    ]}
+                                  />
+                                )}
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={enabled}
+                                  className={`lib-switch ${enabled ? 'on' : ''}`}
+                                  onClick={() =>
+                                    void onToggle({
+                                      assetId: row.id,
+                                      envKey: env.key,
+                                      enabled: !enabled,
+                                      mountMode: mode,
+                                    })
+                                  }
+                                >
+                                  <i />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
       </div>
-    </>
+    </main>
   );
 }

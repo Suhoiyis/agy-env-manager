@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Download, FolderOpen, LogOut, Save, Upload } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { FolderOpen } from 'lucide-react';
 import type { AppConfig, AppSettingsPatch, MountMode } from '../types/models';
 import {
   pickDirectory,
@@ -7,9 +7,15 @@ import {
   pickOpenBundleFile,
   pickSaveFile,
 } from '../api/bridge';
+import { SegmentedControl } from '../components/SegmentedControl';
+import type { ThemePref } from '../components/ThemeManager';
 
 interface SettingsViewProps {
   config: AppConfig;
+  theme: ThemePref;
+  reduceMotion: boolean;
+  onThemeChange: (next: ThemePref) => void;
+  onReduceMotionChange: (next: boolean) => void;
   onSaveSettings: (patch: AppSettingsPatch) => Promise<void>;
   onExportBundle: (targetPath: string, includeLibraryAssets: boolean) => Promise<void>;
   onImportBundle: (sourcePath: string) => Promise<void>;
@@ -18,6 +24,10 @@ interface SettingsViewProps {
 
 export function SettingsView({
   config,
+  theme,
+  reduceMotion,
+  onThemeChange,
+  onReduceMotionChange,
   onSaveSettings,
   onExportBundle,
   onImportBundle,
@@ -33,6 +43,21 @@ export function SettingsView({
   const [includeAssets, setIncludeAssets] = useState(true);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    setAntigravityExe(config.antigravityExe);
+    setProfilesRoot(config.profilesRoot);
+    setLibraryRoot(config.libraryRoot);
+    setDefaultWslMountMode(config.defaultWslMountMode);
+    setPollIntervalSeconds(config.pollIntervalSeconds);
+  }, [config]);
+
+  const isDirty =
+    antigravityExe !== config.antigravityExe ||
+    profilesRoot !== config.profilesRoot ||
+    libraryRoot !== config.libraryRoot ||
+    defaultWslMountMode !== config.defaultWslMountMode ||
+    Number(pollIntervalSeconds) !== config.pollIntervalSeconds;
+
   async function handleSave() {
     setSaving(true);
     try {
@@ -46,6 +71,14 @@ export function SettingsView({
     } finally {
       setSaving(false);
     }
+  }
+
+  function handleDiscard() {
+    setAntigravityExe(config.antigravityExe);
+    setProfilesRoot(config.profilesRoot);
+    setLibraryRoot(config.libraryRoot);
+    setDefaultWslMountMode(config.defaultWslMountMode);
+    setPollIntervalSeconds(config.pollIntervalSeconds);
   }
 
   async function handleExport() {
@@ -68,141 +101,257 @@ export function SettingsView({
   }
 
   return (
-    <>
-      <div className="view-header">
-        <div>
-          <h1 className="view-title">设置与备份</h1>
-          <p className="view-desc">管理路径配置、默认 WSL 挂载策略、跨环境配置包导入导出与托盘退出。</p>
+    <main className="view">
+      <div className="section-head">
+        <h2>外观</h2>
+      </div>
+      <div className="list">
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">主题外观</div>
+              <div className="pref-sub">跟随系统自动切换浅色或深色</div>
+            </div>
+            <div className="pref-ctl">
+              <SegmentedControl
+                variant="compact"
+                value={theme}
+                onChange={onThemeChange}
+                options={[
+                  { value: 'system', label: '跟随系统' },
+                  { value: 'light', label: '浅色' },
+                  { value: 'dark', label: '深色' },
+                ]}
+              />
+            </div>
+          </div>
         </div>
-        <div className="view-actions">
-          <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving}>
-            <Save size={14} /> {saving ? '保存中…' : '保存设置'}
-          </button>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">减弱动效</div>
+              <div className="pref-sub">关闭滑块弹簧、图标微动效和页面过渡</div>
+            </div>
+            <div className="pref-ctl">
+              <SegmentedControl
+                variant="compact"
+                value={reduceMotion ? 'on' : 'off'}
+                onChange={(v) => onReduceMotionChange(v === 'on')}
+                options={[
+                  { value: 'off', label: '关' },
+                  { value: 'on', label: '开' },
+                ]}
+              />
+            </div>
+          </div>
         </div>
       </div>
 
-      <div className="view-scroll">
-        <div className="settings-grid">
-          <section className="settings-section">
-            <h3>核心路径</h3>
-            <div className="field-row">
-              <span className="field-label">Antigravity.exe</span>
-              <input
-                className="input mono"
-                value={antigravityExe}
-                onChange={(e) => setAntigravityExe(e.target.value)}
-              />
-              <button
-                type="button"
-                className="btn"
-                onClick={async () => {
-                  const p = await pickExecutable(antigravityExe);
-                  if (p) setAntigravityExe(p);
-                }}
-              >
-                <FolderOpen size={14} /> 选择
-              </button>
+      <div className="section-head">
+        <h2>路径与运行策略</h2>
+      </div>
+      <div className="list">
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">Antigravity.exe</div>
             </div>
-            <div className="field-row">
-              <span className="field-label">Profiles 根目录</span>
-              <input
-                className="input mono"
-                value={profilesRoot}
-                onChange={(e) => setProfilesRoot(e.target.value)}
-              />
-              <button
-                type="button"
-                className="btn"
-                onClick={async () => {
-                  const p = await pickDirectory(profilesRoot);
-                  if (p) setProfilesRoot(p);
-                }}
-              >
-                <FolderOpen size={14} /> 浏览
-              </button>
+            <div className="pref-ctl">
+              <div className="inline-path">
+                <input
+                  className="field-input mono"
+                  value={antigravityExe}
+                  onChange={(e) => setAntigravityExe(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="browse-btn"
+                  title="选择可执行文件"
+                  onClick={async () => {
+                    const p = await pickExecutable(antigravityExe);
+                    if (p) setAntigravityExe(p);
+                  }}
+                >
+                  <FolderOpen size={14} />
+                </button>
+              </div>
             </div>
-            <div className="field-row">
-              <span className="field-label">独立资产总库目录</span>
-              <input
-                className="input mono"
-                value={libraryRoot}
-                onChange={(e) => setLibraryRoot(e.target.value)}
-              />
-              <button
-                type="button"
-                className="btn"
-                onClick={async () => {
-                  const p = await pickDirectory(libraryRoot);
-                  if (p) setLibraryRoot(p);
-                }}
-              >
-                <FolderOpen size={14} /> 浏览
-              </button>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">Profiles 根目录</div>
             </div>
-          </section>
-
-          <section className="settings-section">
-            <h3>运行与挂载默认策略</h3>
-            <div className="field-row">
-              <span className="field-label">WSL Skill 默认挂载</span>
-              <select
-                className="select"
+            <div className="pref-ctl">
+              <div className="inline-path">
+                <input
+                  className="field-input mono"
+                  value={profilesRoot}
+                  onChange={(e) => setProfilesRoot(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="browse-btn"
+                  title="浏览目录"
+                  onClick={async () => {
+                    const p = await pickDirectory(profilesRoot);
+                    if (p) setProfilesRoot(p);
+                  }}
+                >
+                  <FolderOpen size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">独立资产总库</div>
+              <div className="pref-sub">存放跨环境复用的 Skills 与插件副本</div>
+            </div>
+            <div className="pref-ctl">
+              <div className="inline-path">
+                <input
+                  className="field-input mono"
+                  value={libraryRoot}
+                  onChange={(e) => setLibraryRoot(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="browse-btn"
+                  title="浏览目录"
+                  onClick={async () => {
+                    const p = await pickDirectory(libraryRoot);
+                    if (p) setLibraryRoot(p);
+                  }}
+                >
+                  <FolderOpen size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">WSL Skill 默认挂载</div>
+              <div className="pref-sub">单目录软链可一处修改多处生效</div>
+            </div>
+            <div className="pref-ctl">
+              <SegmentedControl
+                variant="compact"
                 value={defaultWslMountMode}
-                onChange={(e) => setDefaultWslMountMode(e.target.value as MountMode)}
-              >
-                <option value="symlink">单目录软链（一处更新，多处生效）</option>
-                <option value="copy">实体复制（完全独立脱耦）</option>
-              </select>
-              <span />
+                onChange={setDefaultWslMountMode}
+                options={[
+                  { value: 'symlink', label: '软链' },
+                  { value: 'copy', label: '实体复制' },
+                ]}
+              />
             </div>
-            <div className="field-row">
-              <span className="field-label">进程对账间隔（秒）</span>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">进程对账间隔</div>
+              <div className="pref-sub">wsl_state.json 变更仍由文件监听实时触发</div>
+            </div>
+            <div className="pref-ctl">
               <input
                 type="number"
                 min={1}
                 max={60}
-                className="input"
-                style={{ maxWidth: 120 }}
+                className="field-input tabular"
+                style={{ width: 76, textAlign: 'center' }}
                 value={pollIntervalSeconds}
                 onChange={(e) => setPollIntervalSeconds(Number(e.target.value))}
               />
-              <span className="hint-text">wsl_state.json 变更由监听实时触发</span>
+              <span className="hint-line">秒</span>
             </div>
-          </section>
-
-          <section className="settings-section">
-            <h3>配置与总库备份</h3>
-            <label className="checkbox-row" style={{ marginBottom: 12 }}>
-              <input
-                type="checkbox"
-                checked={includeAssets}
-                onChange={(e) => setIncludeAssets(e.target.checked)}
-              />
-              <span>
-                导出时一并打包本地总库 Skills / 插件实体文件（ZIP 格式）
-              </span>
-            </label>
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button type="button" className="btn" onClick={handleExport}>
-                <Download size={14} /> 导出备份
-              </button>
-              <button type="button" className="btn" onClick={handleImport}>
-                <Upload size={14} /> 导入备份
-              </button>
-            </div>
-          </section>
-
-          <section className="settings-section">
-            <h3>管理器退出</h3>
-            <p className="hint-text" style={{ marginTop: 0 }}>
-              关闭主窗口默认最小化到系统托盘。点击下方按钮将退出管理器进程，已运行的 Antigravity 实例不会受到影响。
-            </p>
-            <button type="button" className="btn btn-danger" onClick={onExitManager}>
-              <LogOut size={14} /> 退出接管
-            </button>
-          </section>
+          </div>
         </div>
       </div>
-    </>
+
+      <div className="section-head">
+        <h2>备份与迁移</h2>
+      </div>
+      <div className="list">
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">打包总库实体文件</div>
+              <div className="pref-sub">导出为 ZIP，包含本地 Skills 与插件副本</div>
+            </div>
+            <div className="pref-ctl">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={includeAssets}
+                className={`lib-switch ${includeAssets ? 'on' : ''}`}
+                onClick={() => setIncludeAssets((v) => !v)}
+              >
+                <i />
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">跨环境配置包</div>
+              <div className="pref-sub">包含实例列表与资产开关状态</div>
+            </div>
+            <div className="pref-ctl">
+              <button type="button" className="pill-btn ring sm" onClick={() => void handleImport()}>
+                导入备份
+              </button>
+              <button type="button" className="pill-btn ring sm" onClick={() => void handleExport()}>
+                导出备份
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="section-head">
+        <h2>管理器</h2>
+      </div>
+      <div className="list">
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">退出接管</div>
+              <div className="pref-sub">关闭管理器进程，已运行的 Antigravity 实例不受影响</div>
+            </div>
+            <div className="pref-ctl">
+              <button type="button" className="pill-btn danger sm" onClick={() => void onExitManager()}>
+                退出接管
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {isDirty && (
+        <div className="save-bar" role="status">
+          <span className="save-bar-note">有未保存的设置更改</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button type="button" className="pill-btn sm" onClick={handleDiscard}>
+              还原
+            </button>
+            <button
+              type="button"
+              className="pill-btn primary sm"
+              onClick={() => void handleSave()}
+              disabled={saving}
+            >
+              {saving ? '保存中…' : '保存更改'}
+            </button>
+          </div>
+        </div>
+      )}
+    </main>
   );
 }

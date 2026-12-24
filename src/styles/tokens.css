@@ -1,38 +1,165 @@
 :root {
-  --bg-canvas: #F6F7F9;
-  --bg-surface: #FFFFFF;
-  --bg-subtle: #EEF1F5;
-  --bg-hover: #F3F5F8;
-  --ink-primary: #161B22;
-  --ink-secondary: #57606A;
-  --ink-muted: #768390;
-  --border-hairline: #DCE1E8;
-  --border-strong: #C5CDD8;
+  color-scheme: light dark;
 
-  --accent-primary: #1D4ED8;
-  --accent-hover: #1E40AF;
-  --accent-soft: #E8F0FE;
+  --ring-w: 2px;
+  --ring-off: 1px;
+  --ring-room: calc(var(--ring-w) + var(--ring-off));
 
-  --env-win-bg: #E8F0FE;
-  --env-win-fg: #1E40AF;
-  --env-ubuntu-bg: #FEF0E7;
-  --env-ubuntu-fg: #B44314;
-  --env-arch-bg: #E6F6FA;
-  --env-arch-fg: #0E6B83;
-  --env-iso-bg: #F3E8FF;
-  --env-iso-fg: #6B21A8;
+  /* Quiet Magpie-calibrated light surfaces */
+  --bg: #f4f4f6;
+  --card: #ffffff;
+  --card-2: #f9f9fb;
+  --pill: #f1f1f4;
+  --pill-hover: #e9e9ee;
+  --seg-track: #e6e6eb;
+  --seg-thumb: var(--card);
+  --seg-edge: 0 1px 2px rgba(0, 0, 0, .14), 0 0 0 .5px rgba(0, 0, 0, .08);
 
-  --status-run-bg: #DCFCE7;
-  --status-run-fg: #15803D;
-  --status-stop-bg: #F1F5F9;
-  --status-stop-fg: #64748B;
-  --status-warn-bg: #FEF3C7;
-  --status-warn-fg: #B45309;
-  --status-danger-bg: #FEE2E2;
-  --status-danger-fg: #B91C1C;
+  --line: #e3e3e8;
+  --line-2: #ececf0;
+  --ring-act: color-mix(in srgb, var(--fg) 15%, transparent);
 
-  --font-sans: 'Segoe UI Variable', 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
-  --font-mono: 'Cascadia Mono', 'JetBrains Mono', 'Consolas', monospace;
-  --radius-sm: 4px;
-  --radius-md: 6px;
+  --fg: #1c1c21;
+  --fg-2: #4b4b53;
+  --muted: #68686f;
+  --faint: #6e6e76;
+  --ctl-fg: #63636b;
+
+  --accent: #4f46e5;
+  --accent-soft: #eeedfd;
+  --accent-fg: #ffffff;
+  --sel: #ecebfb;
+  --mark: var(--fg);
+
+  --green: #189a58;
+  --green-soft: #e4f6ec;
+  --red: #c13232;
+  --red-soft: #fbe9e9;
+  --amber: #b45309;
+  --amber-soft: #fbf0df;
+  --drift: #ce2c31;
+  --drift-soft: #feebec;
+
+  /* Restrained environment dot/tint hues */
+  --env-win: #2563eb;
+  --env-win-soft: #eff6ff;
+  --env-ubuntu: #c2410c;
+  --env-ubuntu-soft: #fff7ed;
+  --env-arch: #0e7490;
+  --env-arch-soft: #ecfeff;
+  --env-iso: #7c3aed;
+  --env-iso-soft: #f5f3ff;
+
+  --pop-bg: rgba(255, 255, 255, .94);
+  --frost: color-mix(in srgb, var(--bg) 90%, transparent);
+  --shadow: 0 16px 44px rgba(20, 22, 30, .16), 0 2px 8px rgba(20, 22, 30, .06), 0 0 0 .5px rgba(20, 22, 30, .1);
+  --card-hover-shadow: 0 4px 14px rgba(20, 22, 30, .06);
+
+  --font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --code: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+
+  --ease: cubic-bezier(.25, .8, .25, 1);
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --nm-out: cubic-bezier(.23, 1, .32, 1);
+  --nm-io: cubic-bezier(.77, 0, .175, 1);
+  --side-w: 212px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1a1a1e;
+    --card: #232327;
+    --card-2: #1f1f23;
+    --pill: #2d2d33;
+    --pill-hover: #36363d;
+    --seg-track: rgba(255, 255, 255, .045);
+    --seg-thumb: rgba(255, 255, 255, .14);
+    --seg-edge: inset 0 .5px 0 rgba(255, 255, 255, .08), 0 1px 2px rgba(0, 0, 0, .32);
+
+    --line: #333339;
+    --line-2: #2c2c32;
+    --fg: #ededf1;
+    --fg-2: #b9b9c1;
+    --muted: #9c9ca6;
+    --faint: #90909a;
+    --ctl-fg: #a1a1aa;
+
+    --accent: #a5b4fc;
+    --accent-soft: #2b2c47;
+    --accent-fg: #14142a;
+    --sel: #33345a;
+
+    --green: #6fd99b;
+    --green-soft: #1e3a2b;
+    --red: #f28b82;
+    --red-soft: #45272a;
+    --amber: #f2b544;
+    --amber-soft: #3f3220;
+    --drift: #ff9592;
+    --drift-soft: #3b1219;
+
+    --env-win: #60a5fa;
+    --env-win-soft: #1e293b;
+    --env-ubuntu: #fb923c;
+    --env-ubuntu-soft: #322116;
+    --env-arch: #22d3ee;
+    --env-arch-soft: #162a30;
+    --env-iso: #c4b5fd;
+    --env-iso-soft: #2a213b;
+
+    --pop-bg: rgba(38, 38, 43, .96);
+    --shadow: 0 16px 44px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .3), 0 0 0 .5px rgba(255, 255, 255, .1);
+    --card-hover-shadow: 0 4px 16px rgba(0, 0, 0, .28);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1a1a1e;
+  --card: #232327;
+  --card-2: #1f1f23;
+  --pill: #2d2d33;
+  --pill-hover: #36363d;
+  --seg-track: rgba(255, 255, 255, .045);
+  --seg-thumb: rgba(255, 255, 255, .14);
+  --seg-edge: inset 0 .5px 0 rgba(255, 255, 255, .08), 0 1px 2px rgba(0, 0, 0, .32);
+
+  --line: #333339;
+  --line-2: #2c2c32;
+  --fg: #ededf1;
+  --fg-2: #b9b9c1;
+  --muted: #9c9ca6;
+  --faint: #90909a;
+  --ctl-fg: #a1a1aa;
+
+  --accent: #a5b4fc;
+  --accent-soft: #2b2c47;
+  --accent-fg: #14142a;
+  --sel: #33345a;
+
+  --green: #6fd99b;
+  --green-soft: #1e3a2b;
+  --red: #f28b82;
+  --red-soft: #45272a;
+  --amber: #f2b544;
+  --amber-soft: #3f3220;
+  --drift: #ff9592;
+  --drift-soft: #3b1219;
+
+  --env-win: #60a5fa;
+  --env-win-soft: #1e293b;
+  --env-ubuntu: #fb923c;
+  --env-ubuntu-soft: #322116;
+  --env-arch: #22d3ee;
+  --env-arch-soft: #162a30;
+  --env-iso: #c4b5fd;
+  --env-iso-soft: #2a213b;
+
+  --pop-bg: rgba(38, 38, 43, .96);
+  --shadow: 0 16px 44px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .3), 0 0 0 .5px rgba(255, 255, 255, .1);
+  --card-hover-shadow: 0 4px 16px rgba(0, 0, 0, .28);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }

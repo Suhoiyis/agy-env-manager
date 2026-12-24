@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  Blocks,
-  Layers,
-  LogOut,
-  MessageSquareText,
-  Settings,
-  TerminalSquare,
-} from 'lucide-react';
+import { Monitor, Moon, RefreshCw, Sun } from 'lucide-react';
 import {
   adoptInstance,
   deleteInstance,
@@ -41,12 +34,27 @@ import type {
   RunningInstance,
   ToggleAssetRequest,
 } from './types/models';
+import { SpringSidebar, type NavTab } from './components/SpringSidebar';
+import { BrandLayersIcon, SidebarToggleIcon } from './components/NavIcons';
+import { SegmentedControl } from './components/SegmentedControl';
+import {
+  applyReduceMotion,
+  applyTheme,
+  getSavedReduceMotion,
+  getSavedTheme,
+  type ThemePref,
+} from './components/ThemeManager';
 import { InstancesView } from './views/InstancesView';
 import { MatrixView } from './views/MatrixView';
 import { ConversationsView } from './views/ConversationsView';
 import { SettingsView } from './views/SettingsView';
 
-type TabKey = 'instances' | 'matrix' | 'conversations' | 'settings';
+const TAB_TITLES: Record<NavTab, string> = {
+  instances: '实例与环境',
+  matrix: '插件与 Skills',
+  conversations: '会话中心',
+  settings: '设置与备份',
+};
 
 interface Toast {
   id: number;
@@ -55,7 +63,13 @@ interface Toast {
 }
 
 export function App() {
-  const [tab, setTab] = useState<TabKey>('instances');
+  const [tab, setTab] = useState<NavTab>('instances');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(212);
+  const [theme, setTheme] = useState<ThemePref>(() => getSavedTheme());
+  const [reduceMotion, setReduceMotion] = useState<boolean>(() => getSavedReduceMotion());
+  const [spinning, setSpinning] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -69,10 +83,10 @@ export function App() {
 
   const pushToast = useCallback((message: string, kind: Toast['kind'] = 'info') => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
-    setToasts((prev) => [...prev.slice(-3), { id, kind, message }]);
+    setToasts((prev) => [...prev.slice(-2), { id, kind, message }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4200);
+    }, 3600);
   }, []);
 
   const loadConversations = useCallback(
@@ -86,15 +100,6 @@ export function App() {
     },
     [envFilter, convQuery, pushToast],
   );
-
-  const loadMatrix = useCallback(async () => {
-    try {
-      const m = await getAssetsMatrix();
-      setMatrix(m);
-    } catch (err) {
-      pushToast(`扫描插件与 Skills 失败：${err instanceof Error ? err.message : String(err)}`, 'error');
-    }
-  }, [pushToast]);
 
   useEffect(() => {
     let active = true;
@@ -135,9 +140,9 @@ export function App() {
         const from = evt.previousDistro || 'Windows';
         const to = evt.newDistro || 'Windows';
         if (evt.policy === 'locked') {
-          pushToast(`实例 ${evt.instanceName} 已从 ${from} 切至 ${to}（已锁定告警）`, 'warn');
+          pushToast(`${evt.instanceName} 已从 ${from} 切至 ${to}（已锁定告警）`, 'warn');
         } else {
-          pushToast(`实例 ${evt.instanceName} 环境已自动跟随至 ${to}`, 'info');
+          pushToast(`${evt.instanceName} 已自动跟随至 ${to}`, 'info');
         }
       });
     })();
@@ -155,6 +160,22 @@ export function App() {
     }
   }, [envFilter, convQuery, loading, loadConversations]);
 
+  function handleThemeChange(next: ThemePref) {
+    setTheme(next);
+    applyTheme(next);
+  }
+
+  function cycleTheme() {
+    const order: ThemePref[] = ['system', 'light', 'dark'];
+    const next = order[(order.indexOf(theme) + 1) % order.length];
+    handleThemeChange(next);
+  }
+
+  function handleReduceMotionChange(next: boolean) {
+    setReduceMotion(next);
+    applyReduceMotion(next);
+  }
+
   async function runAction(action: () => Promise<void>, successMessage?: string) {
     try {
       await action();
@@ -165,19 +186,28 @@ export function App() {
     }
   }
 
-  async function handleRefreshInstances() {
-    await runAction(async () => {
-      const next = await refreshInstances();
-      setSnapshot(next);
-    });
+  async function handleGlobalRefresh() {
+    setSpinning(true);
+    try {
+      const [nextSnap, nextMatrix] = await Promise.all([
+        refreshInstances(),
+        getAssetsMatrix(),
+      ]);
+      setSnapshot(nextSnap);
+      setMatrix(nextMatrix);
+      await loadConversations(envFilter, convQuery);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      window.setTimeout(() => setSpinning(false), 380);
+    }
   }
 
   async function handleSaveProfile(profile: InstanceProfile) {
     await runAction(async () => {
       const next = await saveInstance(profile);
       setSnapshot(next);
-      const refreshedMatrix = await getAssetsMatrix();
-      setMatrix(refreshedMatrix);
+      setMatrix(await getAssetsMatrix());
     }, '实例配置已保存');
   }
 
@@ -185,48 +215,42 @@ export function App() {
     await runAction(async () => {
       const next = await deleteInstance(instanceId, deleteData);
       setSnapshot(next);
-    }, deleteData ? '实例及数据目录已移除' : '已移除实例配置');
+    }, deleteData ? '实例与数据目录已移除' : '已移除实例配置');
   }
 
   async function handleAdopt(running: RunningInstance) {
     await runAction(async () => {
-      const next = await adoptInstance(running);
-      setSnapshot(next);
-    }, '已纳管运行中实例');
+      setSnapshot(await adoptInstance(running));
+    }, '已纳管实例');
   }
 
   async function handleLaunch(instanceId: string) {
     await runAction(async () => {
-      const next = await launchInstance(instanceId);
-      setSnapshot(next);
-    }, '已发起启动（已自动注入 ANTIGRAVITY_USER_DATA_DIR）');
+      setSnapshot(await launchInstance(instanceId));
+    }, '已启动并注入 ANTIGRAVITY_USER_DATA_DIR');
   }
 
   async function handleStop(instanceId: string) {
     await runAction(async () => {
-      const next = await stopInstance(instanceId);
-      setSnapshot(next);
-    }, '已发送停止指令');
+      setSnapshot(await stopInstance(instanceId));
+    }, '已停止实例');
   }
 
   async function handleSyncEnv(instanceId: string, action: 'adopt-live' | 'restart-locked') {
     await runAction(async () => {
-      const next = await syncInstanceEnv(instanceId, action);
-      setSnapshot(next);
-    }, action === 'adopt-live' ? '已同步为当前实际环境' : '已按锁定环境重新启动');
+      setSnapshot(await syncInstanceEnv(instanceId, action));
+    }, action === 'adopt-live' ? '已同步为当前环境' : '已按锁定环境重启');
   }
 
   async function handleToggleAsset(request: ToggleAssetRequest) {
     await runAction(async () => {
-      const next = await toggleAssetEnv(request);
-      setMatrix(next);
-    }, request.enabled ? '已更新启用状态' : '已无损停用');
+      setMatrix(await toggleAssetEnv(request));
+    }, request.enabled ? '已启用' : '已无损停用');
   }
 
   async function handleIngestAsset(assetId: string) {
     await runAction(async () => {
-      const next = await ingestAssetToLibrary(assetId);
-      setMatrix(next);
+      setMatrix(await ingestAssetToLibrary(assetId));
     }, '已复制收纳至独立总库');
   }
 
@@ -235,7 +259,7 @@ export function App() {
       const detail = await getConversationDetail(summary.envKey, summary.id);
       setSelectedDetail(detail);
     } catch (err) {
-      pushToast(`读取会话详情失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      pushToast(`读取会话失败：${err instanceof Error ? err.message : String(err)}`, 'error');
     }
   }
 
@@ -255,22 +279,21 @@ export function App() {
   async function handleExportMd(envKey: string, conversationId: string, targetPath: string) {
     await runAction(async () => {
       await exportConversationMarkdown(envKey, conversationId, targetPath);
-    }, `已导出 Markdown：${targetPath}`);
+    }, `已导出 Markdown`);
   }
 
   async function handleSaveSettings(patch: AppSettingsPatch) {
     await runAction(async () => {
       const next = await updateSettings(patch);
       setConfig(next);
-      const nextMatrix = await getAssetsMatrix();
-      setMatrix(nextMatrix);
+      setMatrix(await getAssetsMatrix());
     }, '设置已保存');
   }
 
   async function handleExportBundle(targetPath: string, includeAssets: boolean) {
     await runAction(async () => {
       const result = await exportConfigBundle(targetPath, includeAssets);
-      pushToast(`已导出 ${result.instanceCount} 个实例与 ${result.assetCount} 项总库资产`);
+      pushToast(`已导出 ${result.instanceCount} 个实例、${result.assetCount} 项资产`);
     });
   }
 
@@ -279,151 +302,172 @@ export function App() {
       const boot = await importConfigBundle(sourcePath);
       setConfig(boot.config);
       setSnapshot(boot.instances);
-      const nextMatrix = await getAssetsMatrix();
-      setMatrix(nextMatrix);
+      setMatrix(await getAssetsMatrix());
     }, '已导入备份配置');
   }
 
   async function handleExitManager() {
-    await runAction(async () => {
-      await exitManager();
-    }, isPreviewMode ? '当前为浏览器预览模式（桌面端会退出接管且不关闭运行实例）' : undefined);
+    await runAction(
+      () => exitManager(),
+      isPreviewMode ? '预览模式：桌面端会退出接管且保留运行实例' : undefined,
+    );
   }
 
   if (loading || !config || !snapshot || !matrix) {
     return (
-      <div className="empty-state" style={{ marginTop: 120 }}>
-        正在加载环境配置…
+      <div className="empty-state" style={{ marginTop: 140 }}>
+        正在加载环境…
       </div>
     );
   }
 
   const runningCount = snapshot.managed.filter((item) => item.running).length;
-  const libraryCount = matrix.rows.filter((r) => r.origin === 'library').length;
+  const wslLabel =
+    snapshot.wslDistros.length > 0
+      ? snapshot.wslDistros.join(', ')
+      : snapshot.wslError
+        ? '不可用'
+        : '无 WSL';
+
+  const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
 
   return (
-    <div className="app-shell">
-      <div className="app-body">
-        <aside className="nav-rail">
-          <div className="brand-mark">
-            <div className="brand-icon">
-              <Layers size={16} />
-            </div>
-            <div>
-              <div className="brand-title">AGY 环境管理器</div>
-              <div className="brand-sub">Windows / WSL</div>
-            </div>
-          </div>
+    <div
+      className={`app-shell ${sidebarOpen ? 'with-sidebar' : ''}`}
+      style={{ '--side-w': `${sidebarWidth}px` } as React.CSSProperties}
+    >
+      <SpringSidebar
+        open={sidebarOpen}
+        activeTab={tab}
+        onSelectTab={setTab}
+        onToggleOpen={() => setSidebarOpen(false)}
+        runningCount={runningCount}
+        managedCount={snapshot.managed.length}
+        assetCount={matrix.rows.length}
+        conversationCount={conversations.length}
+        wslLabel={wslLabel}
+        wslHasError={Boolean(snapshot.wslError)}
+        width={sidebarWidth}
+        onWidthChange={setSidebarWidth}
+      />
 
-          <nav className="nav-list" aria-label="主导航">
-            <button
-              type="button"
-              className={`nav-item ${tab === 'instances' ? 'active' : ''}`}
-              onClick={() => setTab('instances')}
-            >
-              <TerminalSquare size={16} /> 实例与环境
-            </button>
-            <button
-              type="button"
-              className={`nav-item ${tab === 'matrix' ? 'active' : ''}`}
-              onClick={() => setTab('matrix')}
-            >
-              <Blocks size={16} /> 插件与 Skills
-            </button>
-            <button
-              type="button"
-              className={`nav-item ${tab === 'conversations' ? 'active' : ''}`}
-              onClick={() => setTab('conversations')}
-            >
-              <MessageSquareText size={16} /> 会话中心
-            </button>
-            <button
-              type="button"
-              className={`nav-item ${tab === 'settings' ? 'active' : ''}`}
-              onClick={() => setTab('settings')}
-            >
-              <Settings size={16} /> 设置与备份
-            </button>
-          </nav>
-
-          <div className="nav-footer">
-            <button
-              type="button"
-              className="nav-item"
-              onClick={handleExitManager}
-              title="退出管理器，不会关闭已运行的 Antigravity 实例"
-            >
-              <LogOut size={15} /> 退出接管
-            </button>
-          </div>
-        </aside>
-
-        <main className="workspace">
-          {tab === 'instances' && (
-            <InstancesView
-              snapshot={snapshot}
-              profilesRoot={config.profilesRoot}
-              onRefresh={handleRefreshInstances}
-              onSaveProfile={handleSaveProfile}
-              onDeleteProfile={handleDeleteProfile}
-              onAdopt={handleAdopt}
-              onLaunch={handleLaunch}
-              onStop={handleStop}
-              onSyncEnv={handleSyncEnv}
-            />
+      <header className="top-bar">
+        <div className="top-left">
+          {!sidebarOpen && (
+            <>
+              <button
+                type="button"
+                className="icon-btn side-toggle"
+                onClick={() => setSidebarOpen(true)}
+                title="展开侧栏"
+                aria-label="展开侧栏"
+              >
+                <SidebarToggleIcon />
+              </button>
+              <span className="brand-mark">
+                <BrandLayersIcon size={17} />
+              </span>
+            </>
           )}
-
-          {tab === 'matrix' && (
-            <MatrixView
-              matrix={matrix}
-              defaultWslMountMode={config.defaultWslMountMode}
-              onRefresh={loadMatrix}
-              onToggle={handleToggleAsset}
-              onIngest={handleIngestAsset}
-            />
-          )}
-
-          {tab === 'conversations' && (
-            <ConversationsView
-              environments={matrix.environments}
-              conversations={conversations}
-              selectedDetail={selectedDetail}
-              envFilter={envFilter}
-              query={convQuery}
-              onEnvFilterChange={setEnvFilter}
-              onQueryChange={setConvQuery}
-              onSelect={handleSelectConversation}
-              onRefresh={() => loadConversations(envFilter, convQuery)}
-              onCopyId={handleCopyId}
-              onOpenFolder={handleOpenFolder}
-              onExportMd={handleExportMd}
-            />
-          )}
-
-          {tab === 'settings' && (
-            <SettingsView
-              config={config}
-              onSaveSettings={handleSaveSettings}
-              onExportBundle={handleExportBundle}
-              onImportBundle={handleImportBundle}
-              onExitManager={handleExitManager}
-            />
-          )}
-        </main>
-      </div>
-
-      <footer className="status-bar">
-        <div className="status-group">
-          <span>
-            WSL：{snapshot.wslDistros.length > 0 ? snapshot.wslDistros.join(', ') : snapshot.wslError ? '不可用' : '无'}
-          </span>
-          <span>运行中：{runningCount} / {snapshot.managed.length}</span>
-          <span>总库资产：{libraryCount}</span>
+          <span className="top-crumb">{TAB_TITLES[tab]}</span>
         </div>
-        <div className="status-group">
-          {isPreviewMode && <span className="badge badge-warn">浏览器预览（模拟数据）</span>}
+
+        {!sidebarOpen && (
+          <div className="top-center">
+            <SegmentedControl
+              variant="header"
+              value={tab}
+              onChange={setTab}
+              ariaLabel="主导航"
+              options={[
+                { value: 'instances', label: '实例' },
+                { value: 'matrix', label: '资产' },
+                { value: 'conversations', label: '会话' },
+                { value: 'settings', label: '设置' },
+              ]}
+            />
+          </div>
+        )}
+
+        <div className="top-actions">
+          {isPreviewMode && <span className="preview-pill">预览数据</span>}
+          <button
+            type="button"
+            className={`icon-btn ${spinning ? 'spinning' : ''}`}
+            onClick={() => void handleGlobalRefresh()}
+            title="重新扫描实例与资产"
+            aria-label="刷新"
+          >
+            <RefreshCw size={14} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={cycleTheme}
+            title={`外观：${theme === 'system' ? '跟随系统' : theme === 'dark' ? '深色' : '浅色'}（点击切换）`}
+            aria-label="切换主题"
+          >
+            <ThemeIcon size={14} />
+          </button>
         </div>
-      </footer>
+      </header>
+
+      {tab === 'instances' && (
+        <InstancesView
+          key="instances"
+          snapshot={snapshot}
+          profilesRoot={config.profilesRoot}
+          onSaveProfile={handleSaveProfile}
+          onDeleteProfile={handleDeleteProfile}
+          onAdopt={handleAdopt}
+          onLaunch={handleLaunch}
+          onStop={handleStop}
+          onSyncEnv={handleSyncEnv}
+        />
+      )}
+
+      {tab === 'matrix' && (
+        <MatrixView
+          key="matrix"
+          matrix={matrix}
+          defaultWslMountMode={config.defaultWslMountMode}
+          onToggle={handleToggleAsset}
+          onIngest={handleIngestAsset}
+        />
+      )}
+
+      {tab === 'conversations' && (
+        <ConversationsView
+          key="conversations"
+          environments={matrix.environments}
+          conversations={conversations}
+          selectedDetail={selectedDetail}
+          envFilter={envFilter}
+          query={convQuery}
+          onEnvFilterChange={setEnvFilter}
+          onQueryChange={setConvQuery}
+          onSelect={handleSelectConversation}
+          onClearSelection={() => setSelectedDetail(null)}
+          onCopyId={handleCopyId}
+          onOpenFolder={handleOpenFolder}
+          onExportMd={handleExportMd}
+        />
+      )}
+
+      {tab === 'settings' && (
+        <SettingsView
+          key="settings"
+          config={config}
+          theme={theme}
+          reduceMotion={reduceMotion}
+          onThemeChange={handleThemeChange}
+          onReduceMotionChange={handleReduceMotionChange}
+          onSaveSettings={handleSaveSettings}
+          onExportBundle={handleExportBundle}
+          onImportBundle={handleImportBundle}
+          onExitManager={handleExitManager}
+        />
+      )}
 
       <div className="toast-stack" aria-live="polite">
         {toasts.map((t) => (
@@ -435,4 +479,5 @@ export function App() {
     </div>
   );
 }
+
 export default App;

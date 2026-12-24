@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { FolderOpen, X } from 'lucide-react';
 import type { EnvPolicy, InstanceProfile } from '../types/models';
 import { pickDirectory } from '../api/bridge';
+import { SegmentedControl } from './SegmentedControl';
 
 interface InstanceModalProps {
   existing: InstanceProfile | null;
@@ -85,31 +86,36 @@ export function InstanceModal({
   }
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <form className="modal-panel" onSubmit={handleSubmit}>
+    <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
+      <form
+        className="modal-panel"
+        onSubmit={handleSubmit}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
-          <h3>{isEdit ? '编辑实例配置' : '新建实例配置'}</h3>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
-            <X size={16} />
+          <h3>{isEdit ? '编辑实例' : '新建实例'}</h3>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+            <X size={15} />
           </button>
         </div>
-        <div className="modal-body form-stack">
-          <div className="form-group">
-            <label className="field-label" htmlFor="inst-name">实例名称</label>
+        <div className="modal-body">
+          <div className="form-row">
+            <label className="form-label" htmlFor="inst-name">实例名称</label>
             <input
               id="inst-name"
-              className="input"
+              className="field-input"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="例如：WSL-Ubuntu"
+              autoFocus
             />
           </div>
 
-          <div className="form-group">
-            <label className="field-label" htmlFor="inst-env">目标运行环境</label>
+          <div className="form-row">
+            <label className="form-label" htmlFor="inst-env">运行环境</label>
             <select
               id="inst-env"
-              className="select"
+              className="field-select"
               value={preferredDistro}
               onChange={(e) => setPreferredDistro(e.target.value)}
             >
@@ -120,50 +126,52 @@ export function InstanceModal({
             </select>
           </div>
 
-          <div className="form-group">
-            <label className="field-label" htmlFor="inst-policy">环境切换策略</label>
-            <select
-              id="inst-policy"
-              className="select"
-              value={envPolicy}
-              onChange={(e) => setEnvPolicy(e.target.value as EnvPolicy)}
-            >
-              <option value="auto-follow">自动跟随（客户端切到哪就同步到哪）</option>
-              <option value="locked">锁定环境（切走后告警，可一键切回）</option>
-            </select>
+          <div className="form-row">
+            <span className="form-label">环境切换策略</span>
+            <div>
+              <SegmentedControl
+                variant="compact"
+                value={envPolicy}
+                onChange={setEnvPolicy}
+                options={[
+                  { value: 'auto-follow', label: '自动跟随' },
+                  { value: 'locked', label: '锁定环境' },
+                ]}
+              />
+            </div>
           </div>
 
-          <div className="form-group">
-            <label className="field-label" htmlFor="inst-ud">User Data 目录</label>
-            <div className="form-inline">
+          <div className="form-row">
+            <label className="form-label" htmlFor="inst-ud">User Data 目录</label>
+            <div className="inline-path">
               <input
                 id="inst-ud"
-                className="input mono"
+                className="field-input mono"
                 value={userDataDir}
                 onChange={(e) => setUserDataDir(e.target.value)}
               />
               <button
                 type="button"
-                className="btn"
+                className="browse-btn"
+                title="浏览目录"
                 onClick={() => handleBrowse(setUserDataDir, userDataDir)}
               >
-                <FolderOpen size={14} /> 浏览
+                <FolderOpen size={14} />
               </button>
             </div>
           </div>
 
-          <div className="advanced-box">
+          <div style={{ paddingTop: 2 }}>
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ paddingLeft: 0 }}
+              className="text-btn accent"
               onClick={() => setShowAdvanced((v) => !v)}
             >
-              {showAdvanced ? '收起高级选项（同环境多开）' : '展开高级选项（同环境多开 HOME 隔离）'}
+              {showAdvanced ? '收起高级选项' : '同环境多开（独立 HOME 隔离）'}
             </button>
             {showAdvanced && (
-              <div className="form-stack" style={{ marginTop: 10 }}>
-                <label className="checkbox-row">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginTop: 10 }}>
+                <label className="check-row">
                   <input
                     type="checkbox"
                     checked={isolateHome}
@@ -172,35 +180,36 @@ export function InstanceModal({
                   <span>
                     启用独立 HOME 目录
                     <br />
-                    <span className="hint-text">默认关闭；仅在同一环境需要多开独立插件/配置时启用。</span>
+                    <span className="hint-line">默认关闭；仅在同一环境需要多开独立插件或配置时启用。</span>
                   </span>
                 </label>
 
                 {isolateHome && (
                   <>
-                    <div className="form-inline">
+                    <div className="inline-path">
                       <input
-                        className="input mono"
+                        className="field-input mono"
                         value={homeDir}
                         onChange={(e) => setHomeDir(e.target.value)}
                         placeholder="隔离 Home 目录"
                       />
                       <button
                         type="button"
-                        className="btn"
+                        className="browse-btn"
+                        title="浏览目录"
                         onClick={() => handleBrowse(setHomeDir, homeDir)}
                       >
-                        <FolderOpen size={14} /> 浏览
+                        <FolderOpen size={14} />
                       </button>
                     </div>
-                    <label className="checkbox-row">
+                    <label className="check-row">
                       <input
                         type="checkbox"
                         checked={isolateUserProfile}
                         onChange={(e) => setIsolateUserProfile(e.target.checked)}
                       />
-                      <span className="warn-text">
-                        同时隔离 USERPROFILE（谨慎：会影响该实例内 Windows 终端工具的用户目录）
+                      <span className="warn-line">
+                        同时隔离 USERPROFILE（谨慎：会影响该实例内 Windows 终端用户目录）
                       </span>
                     </label>
                   </>
@@ -209,12 +218,17 @@ export function InstanceModal({
             )}
           </div>
 
-          {error && <div className="banner banner-warn" style={{ marginBottom: 0 }}>{error}</div>}
+          {error && (
+            <div className="notice-bar warn">
+              <i className="dot" />
+              <span>{error}</span>
+            </div>
+          )}
         </div>
         <div className="modal-footer">
-          <button type="button" className="btn" onClick={onClose} disabled={saving}>取消</button>
-          <button type="submit" className="btn btn-primary" disabled={saving}>
-            {saving ? '保存中…' : '保存配置'}
+          <button type="button" className="pill-btn" onClick={onClose} disabled={saving}>取消</button>
+          <button type="submit" className="pill-btn primary" disabled={saving}>
+            {saving ? '保存中…' : '保存'}
           </button>
         </div>
       </form>

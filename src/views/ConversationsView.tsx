@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
-import { Copy, Download, FolderOpen, RefreshCw, Search } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronRight, Copy, Download, FolderOpen, Search, X } from 'lucide-react';
 import type {
   ConversationDetail,
   ConversationSummary,
   EnvTarget,
 } from '../types/models';
-import { EnvBadge } from '../components/EnvBadge';
 import { pickSaveFile } from '../api/bridge';
+import { EnvBadge } from '../components/EnvBadge';
+import { SegmentedControl } from '../components/SegmentedControl';
 
 interface ConversationsViewProps {
   environments: EnvTarget[];
@@ -17,7 +18,7 @@ interface ConversationsViewProps {
   onEnvFilterChange: (envKey: string) => void;
   onQueryChange: (q: string) => void;
   onSelect: (summary: ConversationSummary) => Promise<void>;
-  onRefresh: () => Promise<void>;
+  onClearSelection: () => void;
   onCopyId: (id: string) => Promise<void>;
   onOpenFolder: (path: string) => Promise<void>;
   onExportMd: (envKey: string, conversationId: string, targetPath: string) => Promise<void>;
@@ -29,9 +30,9 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function formatTime(iso: string): string {
+function formatShortTime(iso: string): string {
   if (!iso) return '';
-  return iso.replace('T', ' ').slice(0, 16);
+  return iso.replace('T', ' ').slice(5, 16);
 }
 
 export function ConversationsView({
@@ -43,203 +44,242 @@ export function ConversationsView({
   onEnvFilterChange,
   onQueryChange,
   onSelect,
-  onRefresh,
+  onClearSelection,
   onCopyId,
   onOpenFolder,
   onExportMd,
 }: ConversationsViewProps) {
   const [detailTab, setDetailTab] = useState<'messages' | 'artifacts'>('messages');
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [stuck, setStuck] = useState(false);
 
   useEffect(() => {
     setDetailTab('messages');
   }, [selectedDetail?.summary.id]);
 
+  const grouped = useMemo(() => {
+    const map = new Map<string, { envKey: string; envLabel: string; items: ConversationSummary[] }>();
+    for (const c of conversations) {
+      let g = map.get(c.envKey);
+      if (!g) {
+        g = { envKey: c.envKey, envLabel: c.envLabel, items: [] };
+        map.set(c.envKey, g);
+      }
+      g.items.push(c);
+    }
+    return Array.from(map.values());
+  }, [conversations]);
+
+  const envOptions = useMemo(
+    () => [
+      { value: 'all', label: '全部' },
+      ...environments.map((env) => ({ value: env.key, label: env.label })),
+    ],
+    [environments],
+  );
+
   async function handleExport() {
     if (!selectedDetail) return;
-    const safeName = `${selectedDetail.summary.id.slice(0, 8)}.md`;
-    const target = await pickSaveFile(safeName, 'md', 'Markdown 文档');
+    const target = await pickSaveFile(
+      `${selectedDetail.summary.id.slice(0, 8)}.md`,
+      'md',
+      'Markdown 文档',
+    );
     if (target) {
       await onExportMd(selectedDetail.summary.envKey, selectedDetail.summary.id, target);
     }
   }
 
   return (
-    <>
-      <div className="view-header">
-        <div>
-          <h1 className="view-title">会话中心（只读）</h1>
-          <p className="view-desc">通过临时快照安全读取各环境历史记录，绝不改写 Antigravity 数据库。</p>
+    <main className="view" onScroll={(e) => setStuck(e.currentTarget.scrollTop > 4)}>
+      <div className={`view-bar ${stuck ? 'stuck' : ''}`}>
+        <div className="view-bar-left">
+          <SegmentedControl
+            value={envFilter}
+            onChange={onEnvFilterChange}
+            options={envOptions}
+            ariaLabel="按环境筛选会话"
+          />
         </div>
-        <div className="view-actions">
-          <button type="button" className="btn" onClick={onRefresh}>
-            <RefreshCw size={14} /> 刷新索引
-          </button>
+        <div className="view-bar-right">
+          <div className="pm-find">
+            <Search size={13} />
+            <input
+              type="search"
+              placeholder="搜索标题、摘要或 ID"
+              value={query}
+              onChange={(e) => onQueryChange(e.target.value)}
+            />
+          </div>
         </div>
       </div>
 
-      <div className="conv-layout">
-        <div className="conv-list-pane">
-          <div className="conv-filters">
-            <div className="search-box" style={{ width: '100%' }}>
-              <Search size={14} />
-              <input
-                className="input"
-                style={{ width: '100%' }}
-                placeholder="搜索标题、摘要或 ID"
-                value={query}
-                onChange={(e) => onQueryChange(e.target.value)}
-              />
-            </div>
-            <div className="pill-row">
-              <button
-                type="button"
-                className={`filter-pill ${envFilter === 'all' ? 'active' : ''}`}
-                onClick={() => onEnvFilterChange('all')}
-              >
-                全部环境
-              </button>
-              {environments.map((env) => (
-                <button
-                  key={env.key}
-                  type="button"
-                  className={`filter-pill ${envFilter === env.key ? 'active' : ''}`}
-                  onClick={() => onEnvFilterChange(env.key)}
-                >
-                  {env.label}
-                </button>
-              ))}
-            </div>
-          </div>
+      <div className="section-head">
+        <h2>跨环境会话（只读快照）</h2>
+        <span className="note">{conversations.length}</span>
+      </div>
 
-          <div className="conv-items">
-            {conversations.length === 0 ? (
-              <div className="empty-state">当前筛选条件下没有会话记录。</div>
-            ) : (
-              conversations.map((item) => {
-                const active = selectedDetail?.summary.id === item.id && selectedDetail?.summary.envKey === item.envKey;
-                return (
+      <div className={`conv-split ${selectedDetail ? 'has-detail' : ''}`}>
+        <div className="list">
+          {grouped.length === 0 ? (
+            <div className="empty-state">当前筛选条件下没有会话记录。</div>
+          ) : (
+            grouped.map((group) => {
+              const isOpen = !collapsed[group.envKey];
+              return (
+                <div className="list-item" key={group.envKey}>
                   <button
-                    key={`${item.envKey}:${item.id}`}
                     type="button"
-                    className={`conv-item ${active ? 'active' : ''}`}
-                    onClick={() => onSelect(item)}
+                    className="group-header"
+                    onClick={() =>
+                      setCollapsed((prev) => ({ ...prev, [group.envKey]: !prev[group.envKey] }))
+                    }
                   >
-                    <div className="conv-item-title">{item.title || item.id}</div>
-                    <div className="conv-item-summary">{item.summary || '暂无摘要'}</div>
-                    <div className="conv-item-meta">
-                      <EnvBadge distro={item.envKey === 'windows' ? '' : item.envLabel} />
-                      <span>{formatTime(item.updatedAt)}</span>
-                    </div>
+                    <span className="group-header-left">
+                      <span className={`group-chev ${isOpen ? 'open' : ''}`}>
+                        <ChevronRight size={14} />
+                      </span>
+                      <EnvBadge distro={group.envKey === 'windows' ? '' : group.envLabel} />
+                    </span>
+                    <span className="hint-line tabular">{group.items.length}</span>
                   </button>
-                );
-              })
-            )}
-          </div>
+
+                  {isOpen && (
+                    <div>
+                      {group.items.map((item) => {
+                        const active =
+                          selectedDetail?.summary.id === item.id &&
+                          selectedDetail?.summary.envKey === item.envKey;
+                        return (
+                          <button
+                            key={`${item.envKey}:${item.id}`}
+                            type="button"
+                            className={`conv-row ${active ? 'active' : ''}`}
+                            onClick={() => void onSelect(item)}
+                          >
+                            <div className="conv-row-body">
+                              <span className="conv-row-title">{item.title || item.id}</span>
+                              <span className="conv-row-sub">{item.summary || '暂无摘要'}</span>
+                            </div>
+                            <div className="conv-row-meta">
+                              <span>{formatShortTime(item.updatedAt)}</span>
+                              <span>{item.messageCount} 条</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
 
-        <div className="conv-detail-pane">
-          {!selectedDetail ? (
-            <div className="empty-state" style={{ marginTop: 60 }}>
-              从左侧选择一条会话以只读预览对话记录与产物。
-            </div>
-          ) : (
-            <>
-              <div className="conv-detail-head">
+        {selectedDetail && (
+          <section className="conv-sheet" aria-label="会话详情">
+            <div className="conv-sheet-head">
+              <div className="conv-sheet-top">
                 <div style={{ minWidth: 0 }}>
-                  <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>
-                    {selectedDetail.summary.title}
-                  </h2>
+                  <div className="conv-sheet-title">{selectedDetail.summary.title}</div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
                     <EnvBadge
                       distro={selectedDetail.summary.envKey === 'windows' ? '' : selectedDetail.summary.envLabel}
                     />
-                    <span className="mono hint-text">{selectedDetail.summary.id}</span>
-                    <span className="hint-text">{formatBytes(selectedDetail.summary.sizeBytes)}</span>
+                    <span className="mono hint-line">{selectedDetail.summary.id.slice(0, 12)}</span>
+                    <span className="hint-line tabular">
+                      {formatBytes(selectedDetail.summary.sizeBytes)}
+                    </span>
                     {selectedDetail.summary.source === 'brain-fallback' && (
-                      <span className="badge badge-warn">目录扫描兜底</span>
+                      <span className="origin-chip external">目录兜底</span>
                     )}
                   </div>
                 </div>
-                <div className="view-actions">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={onClearSelection}
+                  title="关闭预览"
+                  aria-label="关闭预览"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <SegmentedControl
+                  variant="compact"
+                  value={detailTab}
+                  onChange={setDetailTab}
+                  options={[
+                    { value: 'messages', label: '对话记录', count: selectedDetail.messages.length },
+                    { value: 'artifacts', label: '产物', count: selectedDetail.artifacts.length },
+                  ]}
+                />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                   <button
                     type="button"
-                    className="btn btn-sm"
-                    onClick={() => onCopyId(selectedDetail.summary.id)}
+                    className="text-btn"
+                    onClick={() => void onCopyId(selectedDetail.summary.id)}
                   >
-                    <Copy size={13} /> 复制 ID
+                    <Copy size={13} /> ID
                   </button>
                   <button
                     type="button"
-                    className="btn btn-sm"
-                    onClick={() => onOpenFolder(selectedDetail.summary.brainDir)}
+                    className="text-btn"
+                    onClick={() => void onOpenFolder(selectedDetail.summary.brainDir)}
                   >
-                    <FolderOpen size={13} /> 打开目录
+                    <FolderOpen size={13} /> 目录
                   </button>
-                  <button type="button" className="btn btn-sm" onClick={handleExport}>
-                    <Download size={13} /> 导出 Markdown
+                  <button type="button" className="text-btn" onClick={() => void handleExport()}>
+                    <Download size={13} /> 导出
                   </button>
                 </div>
               </div>
+            </div>
 
-              <div style={{ padding: '10px 20px 0', borderBottom: '1px solid var(--border-hairline)' }}>
-                <div className="segmented" style={{ marginBottom: 10 }}>
-                  <button
-                    type="button"
-                    className={detailTab === 'messages' ? 'active' : ''}
-                    onClick={() => setDetailTab('messages')}
-                  >
-                    对话记录 ({selectedDetail.messages.length})
-                  </button>
-                  <button
-                    type="button"
-                    className={detailTab === 'artifacts' ? 'active' : ''}
-                    onClick={() => setDetailTab('artifacts')}
-                  >
-                    产物文件 ({selectedDetail.artifacts.length})
-                  </button>
-                </div>
-              </div>
-
-              <div className="conv-detail-scroll">
-                {detailTab === 'messages' ? (
-                  selectedDetail.messages.length === 0 ? (
-                    <div className="empty-state">未读取到 transcript.jsonl 对话内容。</div>
-                  ) : (
-                    selectedDetail.messages.map((msg) => (
-                      <div className="message-block" key={msg.index}>
-                        <div className="message-head">
-                          <strong>{msg.role}</strong>
-                          <span>{formatTime(msg.timestamp)}</span>
-                        </div>
-                        <div className="message-body">
-                          {msg.content}
-                          {msg.truncated && (
-                            <div className="hint-text" style={{ marginTop: 6 }}>
-                              内容过长，已截断预览；可打开原目录查看完整记录。
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                  )
-                ) : selectedDetail.artifacts.length === 0 ? (
-                  <div className="empty-state">该会话暂无 Markdown 产物文件。</div>
+            <div className="conv-sheet-body">
+              {detailTab === 'messages' ? (
+                selectedDetail.messages.length === 0 ? (
+                  <div className="empty-state">未读取到 transcript.jsonl 对话记录。</div>
                 ) : (
-                  selectedDetail.artifacts.map((art) => (
-                    <div className="artifact-card" key={art.path}>
-                      <div className="artifact-head">
-                        <strong className="mono">{art.name}</strong>
-                        <span className="hint-text">{formatBytes(art.sizeBytes)}</span>
+                  selectedDetail.messages.map((msg) => (
+                    <div
+                      className={`talk-turn ${msg.role === 'user' ? 'user' : 'assistant'}`}
+                      key={msg.index}
+                    >
+                      <div className="talk-meta">
+                        <span>{msg.role === 'user' ? '你' : msg.role}</span>
+                        <span>{formatShortTime(msg.timestamp)}</span>
                       </div>
-                      <pre className="artifact-pre">{art.preview}</pre>
+                      <div className="talk-bubble">
+                        {msg.content}
+                        {msg.truncated && (
+                          <div className="hint-line" style={{ marginTop: 6 }}>
+                            内容过长已截断，可打开原目录查看完整记录。
+                          </div>
+                        )}
+                      </div>
                     </div>
                   ))
-                )}
-              </div>
-            </>
-          )}
-        </div>
+                )
+              ) : selectedDetail.artifacts.length === 0 ? (
+                <div className="empty-state">该会话暂无 Markdown 产物。</div>
+              ) : (
+                selectedDetail.artifacts.map((art) => (
+                  <div className="artifact-item" key={art.path}>
+                    <div className="artifact-head">
+                      <span className="mono" style={{ fontWeight: 550 }}>{art.name}</span>
+                      <span className="hint-line tabular">{formatBytes(art.sizeBytes)}</span>
+                    </div>
+                    <pre className="artifact-pre">{art.preview}</pre>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        )}
       </div>
-    </>
+    </main>
   );
 }

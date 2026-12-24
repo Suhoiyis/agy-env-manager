@@ -18,30 +18,39 @@ export function DeleteInstanceModal({
     !profile.homeDir.toLowerCase().startsWith(profile.userDataDir.toLowerCase());
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-panel" style={{ maxWidth: 480 }}>
+    <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
+      <div className="modal-panel" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3>删除实例 — {profile.name}</h3>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭">
-            <X size={16} />
+          <h3>移除「{profile.name}」</h3>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+            <X size={15} />
           </button>
         </div>
-        <div className="modal-body form-stack">
-          <p style={{ margin: 0 }}>
-            请选择移除方式。磁盘数据目录如下：
+        <div className="modal-body">
+          <p className="hint-line" style={{ fontSize: 12.5 }}>
+            仅移除配置会保留磁盘上的所有数据；选择连同目录删除前请先停止该实例。
           </p>
-          <div className="advanced-box mono" style={{ wordBreak: 'break-all' }}>
+          <div
+            className="mono"
+            style={{
+              padding: '9px 11px',
+              borderRadius: 8,
+              background: 'var(--card-2)',
+              border: '1px solid var(--line-2)',
+              wordBreak: 'break-all',
+              color: 'var(--fg-2)',
+            }}
+          >
             <div>{profile.userDataDir}</div>
             {hasExternalHome && <div>{profile.homeDir}</div>}
           </div>
-          <span className="hint-text">
-            如果仅想从管理器中取消纳管，请点击「仅移除配置」。删除数据前请先停止该实例。
-          </span>
         </div>
         <div className="modal-footer">
-          <button type="button" className="btn" onClick={onClose}>取消</button>
-          <button type="button" className="btn" onClick={() => onConfirm(false)}>仅移除配置</button>
-          <button type="button" className="btn btn-danger" onClick={() => onConfirm(true)}>
+          <button type="button" className="pill-btn" onClick={onClose}>取消</button>
+          <button type="button" className="pill-btn ring" onClick={() => onConfirm(false)}>
+            仅移除配置
+          </button>
+          <button type="button" className="pill-btn danger" onClick={() => onConfirm(true)}>
             连同目录删除
           </button>
         </div>

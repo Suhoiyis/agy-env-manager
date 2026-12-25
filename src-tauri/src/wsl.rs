@@ -27,6 +27,7 @@ pub struct WslSkillBatchOp {
     pub enabled: bool,
     pub mode: MountMode,
     pub src_wsl_path: Option<String>,
+    pub overwrite: bool,
 }
 
 struct DistroCacheInner {
@@ -512,6 +513,8 @@ pub fn wsl_batch_toggle_skills(
         if op.enabled {
             let mode_str = if op.mode == MountMode::Symlink {
                 "symlink"
+            } else if op.overwrite {
+                "copy-overwrite"
             } else {
                 "copy"
             };
@@ -567,6 +570,15 @@ while IFS="$tab" read -r op name src; do
         mv "$staged" "$active"
       elif [ -n "$src" ]; then
         cp -r "$src" "$active"
+      fi
+      ;;
+    copy-overwrite)
+      if [ -n "$src" ]; then
+        rm -rf "$active" "$staged"
+        cp -r "$src" "$active"
+      elif [ -d "$staged" ]; then
+        rm -rf "$active"
+        mv "$staged" "$active"
       fi
       ;;
     disable)

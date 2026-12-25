@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
 import { FolderOpen } from 'lucide-react';
-import type { AppConfig, AppSettingsPatch, MountMode } from '../types/models';
+import type {
+  AppConfig,
+  AppSettingsPatch,
+  AutoUpdatePolicy,
+  GlobalInstancePrefs,
+  GlobalPrefsState,
+  InstanceViewItem,
+  MountMode,
+} from '../types/models';
 import {
   pickDirectory,
   pickExecutable,
@@ -12,22 +20,38 @@ import type { ThemePref } from '../components/ThemeManager';
 
 interface SettingsViewProps {
   config: AppConfig;
+  managedInstances: InstanceViewItem[];
+  globalPrefsState: GlobalPrefsState | null;
   theme: ThemePref;
   reduceMotion: boolean;
   onThemeChange: (next: ThemePref) => void;
   onReduceMotionChange: (next: boolean) => void;
+  onSaveGlobalPrefs: (prefs: GlobalInstancePrefs) => Promise<void>;
   onSaveSettings: (patch: AppSettingsPatch) => Promise<void>;
   onExportBundle: (targetPath: string, includeLibraryAssets: boolean) => Promise<void>;
   onImportBundle: (sourcePath: string) => Promise<void>;
   onExitManager: () => Promise<void>;
 }
 
+const DEFAULT_GLOBAL_PREFS: GlobalInstancePrefs = {
+  initialized: false,
+  keepComputerAwake: false,
+  runInBackground: false,
+  enableNotifications: true,
+  enableSounds: true,
+  autoUpdatePolicy: 'primary-only',
+  primaryInstanceId: '',
+};
+
 export function SettingsView({
   config,
+  managedInstances,
+  globalPrefsState,
   theme,
   reduceMotion,
   onThemeChange,
   onReduceMotionChange,
+  onSaveGlobalPrefs,
   onSaveSettings,
   onExportBundle,
   onImportBundle,
@@ -51,6 +75,22 @@ export function SettingsView({
   );
   const [includeAssets, setIncludeAssets] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [syncingGlobal, setSyncingGlobal] = useState(false);
+
+  const globalPrefs = globalPrefsState?.prefs ?? config.globalInstancePrefs ?? DEFAULT_GLOBAL_PREFS;
+  const resolvedPrimaryName = globalPrefsState?.resolvedPrimaryName || '未指定';
+
+  async function applyGlobalPatch(patch: Partial<GlobalInstancePrefs>) {
+    setSyncingGlobal(true);
+    try {
+      await onSaveGlobalPrefs({
+        ...globalPrefs,
+        ...patch,
+      });
+    } finally {
+      setSyncingGlobal(false);
+    }
+  }
 
   useEffect(() => {
     setAntigravityExe(config.antigravityExe);
@@ -290,6 +330,171 @@ export function SettingsView({
                 onChange={(e) => setPollIntervalSeconds(Number(e.target.value))}
               />
               <span className="hint-line">秒</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="section-head">
+        <h2>Antigravity 全局统一设置</h2>
+        <button
+          type="button"
+          className="pill-btn ring sm"
+          disabled={syncingGlobal || managedInstances.length === 0}
+          onClick={() => void applyGlobalPatch({})}
+        >
+          {syncingGlobal ? '同步中…' : '立即对齐全部'}
+        </button>
+      </div>
+      <div className="list">
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">基准主实例</div>
+              <div className="pref-sub">
+                用于「仅主实例自动更新」及新建实例的默认设置模板源
+              </div>
+            </div>
+            <div className="pref-ctl">
+              <select
+                className="field-select"
+                style={{ minWidth: 210 }}
+                value={globalPrefs.primaryInstanceId}
+                disabled={syncingGlobal}
+                onChange={(e) => void applyGlobalPatch({ primaryInstanceId: e.target.value })}
+              >
+                <option value="">
+                  自动（优先 Windows，当前：{resolvedPrimaryName}）
+                </option>
+                {managedInstances.map((item) => (
+                  <option key={item.profile.id} value={item.profile.id}>
+                    {item.profile.name}
+                    {item.liveDistro ? ` (WSL: ${item.liveDistro})` : ' (Windows)'}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">防止休眠</div>
+              <div className="pref-sub">
+                统一写入各实例 app_storage.json 的 keepComputerAwake；修改后立即同步全部实例
+              </div>
+            </div>
+            <div className="pref-ctl">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={globalPrefs.keepComputerAwake}
+                disabled={syncingGlobal}
+                className={`lib-switch ${globalPrefs.keepComputerAwake ? 'on' : ''} ${syncingGlobal ? 'busy' : ''}`}
+                onClick={() =>
+                  void applyGlobalPatch({ keepComputerAwake: !globalPrefs.keepComputerAwake })
+                }
+              >
+                <i />
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">保留在菜单栏 / 托盘中</div>
+              <div className="pref-sub">
+                统一写入 runInBackground；关闭窗口后实例继续后台运行，运行中实例重启后生效
+              </div>
+            </div>
+            <div className="pref-ctl">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={globalPrefs.runInBackground}
+                disabled={syncingGlobal}
+                className={`lib-switch ${globalPrefs.runInBackground ? 'on' : ''} ${syncingGlobal ? 'busy' : ''}`}
+                onClick={() =>
+                  void applyGlobalPatch({ runInBackground: !globalPrefs.runInBackground })
+                }
+              >
+                <i />
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">系统通知提醒</div>
+              <div className="pref-sub">
+                统一写入各实例 config.json 的 enableNotificationsForSpecialEvents，避免遗漏消息
+              </div>
+            </div>
+            <div className="pref-ctl">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={globalPrefs.enableNotifications}
+                disabled={syncingGlobal}
+                className={`lib-switch ${globalPrefs.enableNotifications ? 'on' : ''} ${syncingGlobal ? 'busy' : ''}`}
+                onClick={() =>
+                  void applyGlobalPatch({ enableNotifications: !globalPrefs.enableNotifications })
+                }
+              >
+                <i />
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">事件提示音</div>
+              <div className="pref-sub">
+                统一写入各实例 config.json 的 enableSoundsForSpecialEvents
+              </div>
+            </div>
+            <div className="pref-ctl">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={globalPrefs.enableSounds}
+                disabled={syncingGlobal}
+                className={`lib-switch ${globalPrefs.enableSounds ? 'on' : ''} ${syncingGlobal ? 'busy' : ''}`}
+                onClick={() =>
+                  void applyGlobalPatch({ enableSounds: !globalPrefs.enableSounds })
+                }
+              >
+                <i />
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">自动检查更新</div>
+              <div className="pref-sub">
+                所有实例共享同一安装目录与下载缓存，建议仅由基准主实例负责自动更新
+              </div>
+            </div>
+            <div className="pref-ctl">
+              <SegmentedControl<AutoUpdatePolicy>
+                variant="compact"
+                value={globalPrefs.autoUpdatePolicy}
+                onChange={(policy) => {
+                  if (!syncingGlobal) {
+                    void applyGlobalPatch({ autoUpdatePolicy: policy });
+                  }
+                }}
+                options={[
+                  { value: 'primary-only', label: '仅主实例' },
+                  { value: 'all-on', label: '全部开启' },
+                  { value: 'all-off', label: '全部关闭' },
+                ]}
+              />
             </div>
           </div>
         </div>

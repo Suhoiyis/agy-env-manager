@@ -7,7 +7,8 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::models::{
-    AppConfig, BundleResult, ExportBundleData, InstanceProfile, LibraryManifest, MountMode,
+    AppConfig, BundleResult, ExportBundleData, GlobalInstancePrefs, InstanceProfile,
+    LibraryManifest, MountMode,
 };
 use crate::wsl::{normalize_linux_path, normalize_win_path};
 
@@ -46,6 +47,7 @@ pub fn default_app_config() -> AppConfig {
         default_isolate_config: true,
         default_isolate_conversations: true,
         default_isolate_user_profile: true,
+        global_instance_prefs: GlobalInstancePrefs::default(),
         instances: Vec::new(),
     }
 }
@@ -280,6 +282,9 @@ pub fn export_bundle(
             let lib_root = Path::new(&config.library_root);
             add_dir_to_zip(&mut zip, lib_root, &lib_root.join("skills"), "library", opts)?;
             add_dir_to_zip(&mut zip, lib_root, &lib_root.join("plugins"), "library", opts)?;
+            add_dir_to_zip(&mut zip, lib_root, &lib_root.join("mcp"), "library", opts)?;
+            add_dir_to_zip(&mut zip, lib_root, &lib_root.join("rules"), "library", opts)?;
+            add_dir_to_zip(&mut zip, lib_root, &lib_root.join("hooks"), "library", opts)?;
         }
         zip.finish().map_err(|e| format!("完成 zip 写入失败：{e}"))?;
     } else {

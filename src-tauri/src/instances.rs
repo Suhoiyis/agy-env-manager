@@ -574,6 +574,7 @@ mod tests {
             default_isolate_config: true,
             default_isolate_conversations: true,
             default_isolate_user_profile: true,
+            global_instance_prefs: crate::models::GlobalInstancePrefs::default(),
             instances: vec![
                 InstanceProfile {
                     id: "1".into(),
@@ -658,6 +659,7 @@ mod tests {
             default_isolate_config: true,
             default_isolate_conversations: true,
             default_isolate_user_profile: true,
+            global_instance_prefs: crate::models::GlobalInstancePrefs::default(),
             instances: Vec::new(),
         };
         let running = vec![

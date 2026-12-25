@@ -5,12 +5,17 @@ import {
   getAssetsMatrix,
   getBootstrapState,
   getConversationDetail,
+  getGlobalInstancePrefs,
+  getInstancePrefsStatus,
   getInstanceRemoteControl,
+  ingestAllExternalToLibrary,
   ingestAssetToLibrary,
   listConversations,
   resetMockStoreForTests,
+  saveGlobalInstancePrefs,
   saveInstance,
   syncInstanceEnv,
+  syncInstancePrefs,
   syncTargetAssets,
   toggleAssetEnv,
   updateInstanceRemoteControl,
@@ -201,5 +206,176 @@ describe('IPC bridge (preview fallback)', () => {
     const matrix = await getAssetsMatrix();
     expect(matrix.environments.length).toBe(4);
     expect(matrix.environments[0].targetType).toBe('instance');
+  });
+
+  it('syncs global unified prefs with primary-only auto-update and clears instance drift', async () => {
+    const drifted = await getInstancePrefsStatus('e5f6g7h8');
+    expect(drifted.aligned).toBe(false);
+    expect(drifted.driftLabels).toContain('防止休眠');
+    expect(drifted.driftLabels).toContain('自动更新');
+
+    const initialGlobal = await getGlobalInstancePrefs();
+    expect(initialGlobal.resolvedPrimaryId).toBe('a1b2c3d4');
+
+    const syncedAll = await saveGlobalInstancePrefs({
+      ...initialGlobal.prefs,
+      keepComputerAwake: true,
+      runInBackground: true,
+      enableNotifications: true,
+      enableSounds: false,
+      autoUpdatePolicy: 'primary-only',
+      primaryInstanceId: 'a1b2c3d4',
+    });
+    expect(syncedAll.syncedInstances).toBe(2);
+    expect(syncedAll.runningNeedRestart.length).toBe(2);
+
+    const primaryAfter = await getInstancePrefsStatus('a1b2c3d4');
+    const secondaryAfter = await getInstancePrefsStatus('e5f6g7h8');
+    expect(primaryAfter.aligned).toBe(true);
+    expect(primaryAfter.autoCheckForUpdates).toBe(true);
+    expect(primaryAfter.enableSounds).toBe(false);
+    expect(secondaryAfter.aligned).toBe(true);
+    expect(secondaryAfter.autoCheckForUpdates).toBe(false);
+
+    const singleSync = await syncInstancePrefs('e5f6g7h8', 'a1b2c3d4');
+    expect(singleSync.status.aligned).toBe(true);
+    expect(singleSync.inheritedKeys).toBeGreaterThan(0);
+  });
+
+  it('supports non-destructive MCP toggle, cross-OS warning, sync, and library ingest', async () => {
+    const disabled = await toggleAssetEnv({
+      assetId: 'mcp:context7-remote',
+      envKey: 'windows',
+      enabled: false,
+    });
+    const winCell = disabled.rows.find((r) => r.id === 'mcp:context7-remote')!.cells.windows;
+    expect(winCell.enabled).toBe(false);
+    expect(winCell.present).toBe(true);
+    expect(winCell.disabledStaged).toBe(true);
+
+    const reEnabled = await toggleAssetEnv({
+      assetId: 'mcp:context7-remote',
+      envKey: 'windows',
+      enabled: true,
+    });
+    expect(reEnabled.rows.find((r) => r.id === 'mcp:context7-remote')!.cells.windows.enabled).toBe(
+      true,
+    );
+
+    const crossOs = await toggleAssetEnv({
+      assetId: 'mcp:sqlite-local',
+      envKey: 'wsl:Ubuntu',
+      enabled: true,
+    });
+    expect(crossOs.warnings.length).toBeGreaterThan(0);
+    expect(crossOs.warnings[0]).toContain('Windows');
+
+    const synced = await syncTargetAssets({
+      sourceEnvKey: 'windows',
+      targetEnvKey: 'wsl:Ubuntu',
+      kindFilter: 'mcp',
+    });
+    expect(synced.rows.find((r) => r.id === 'mcp:context7-remote')!.cells['wsl:Ubuntu'].enabled).toBe(
+      true,
+    );
+
+    const ingested = await ingestAssetToLibrary('mcp:context7-remote');
+    const row = ingested.rows.find((r) => r.id === 'mcp:context7-remote')!;
+    expect(row.origin).toBe('library');
+    expect(row.sourcePath).toContain('\\mcp\\context7-remote.json');
+  });
+
+  it('supports Rules & Hooks non-destructive toggle, cross-OS hook warning, merge/mirror sync, and batch ingest', async () => {
+    const disabledRule = await toggleAssetEnv({
+      assetId: 'rule:GEMINI.md',
+      envKey: 'windows',
+      enabled: false,
+    });
+    const winRuleCell = disabledRule.rows.find((r) => r.id === 'rule:GEMINI.md')!.cells.windows;
+    expect(winRuleCell.enabled).toBe(false);
+    expect(winRuleCell.disabledStaged).toBe(true);
+
+    const restoredRule = await toggleAssetEnv({
+      assetId: 'rule:GEMINI.md',
+      envKey: 'windows',
+      enabled: true,
+    });
+    expect(restoredRule.rows.find((r) => r.id === 'rule:GEMINI.md')!.cells.windows.enabled).toBe(true);
+
+    const hookCrossOs = await toggleAssetEnv({
+      assetId: 'hook:pre-commit-lint',
+      envKey: 'windows',
+      enabled: true,
+    });
+    expect(hookCrossOs.warnings.length).toBeGreaterThan(0);
+    expect(hookCrossOs.warnings[0]).toContain('Hook');
+
+    // Merge mode keeps target-only enabled items and overwrites differing hashes
+    const afterMerge = await syncTargetAssets({
+      sourceEnvKey: 'windows',
+      targetEnvKey: 'inst:a1b2c3d4',
+      kinds: ['rule', 'mcp'],
+      mode: 'merge',
+      overwriteExisting: true,
+    });
+    expect(
+      afterMerge.rows.find((r) => r.id === 'rule:rules/rust-style.md')!.cells['inst:a1b2c3d4'].enabled,
+    ).toBe(true);
+    expect(
+      afterMerge.rows.find((r) => r.id === 'rule:GEMINI.md')!.cells['inst:a1b2c3d4'].contentHash,
+    ).toBe('gemini-rule-v2');
+
+    // Mirror mode disables target-only enabled item
+    const afterMirror = await syncTargetAssets({
+      sourceEnvKey: 'windows',
+      targetEnvKey: 'inst:a1b2c3d4',
+      kinds: ['rule'],
+      mode: 'mirror',
+      overwriteExisting: true,
+    });
+    expect(
+      afterMirror.rows.find((r) => r.id === 'rule:rules/rust-style.md')!.cells['inst:a1b2c3d4'].enabled,
+    ).toBe(false);
+
+    // Batch ingest moves all external items into library
+    const afterIngestAll = await ingestAllExternalToLibrary();
+    expect(afterIngestAll.rows.every((r) => r.origin !== 'external')).toBe(true);
+  });
+
+  it('syncs selected asset kinds when creating a new instance from a template', async () => {
+    const snap = await saveInstance(
+      {
+        id: '',
+        name: 'Win-Clone',
+        userDataDir: 'D:\\AGY-Profiles\\Win-Clone',
+        envPolicy: 'locked',
+        preferredDistro: '',
+        lastSeenDistro: '',
+        isolateHome: true,
+        isolateUserProfile: false,
+        isolateConfig: true,
+        isolateConversations: true,
+        homeDir: 'D:\\AGY-Profiles\\Win-Clone\\Home',
+        wslHomeDir: '',
+        iconPath: '',
+        createdAt: '',
+      },
+      'a1b2c3d4',
+      {
+        syncUserSettings: true,
+        syncSkills: true,
+        syncPlugins: true,
+        syncRules: true,
+        syncMcp: false,
+        syncHooks: false,
+      },
+    );
+    const created = snap.managed.find((m) => m.profile.name === 'Win-Clone')!;
+    const matrix = await getAssetsMatrix();
+    const key = `inst:${created.profile.id}`;
+    expect(matrix.rows.find((r) => r.id === 'skill:frontend-design')!.cells[key].enabled).toBe(true);
+    expect(matrix.rows.find((r) => r.id === 'plugin:github')!.cells[key].enabled).toBe(true);
+    expect(matrix.rows.find((r) => r.id === 'rule:GEMINI.md')!.cells[key].enabled).toBe(true);
+    expect(matrix.rows.find((r) => r.id === 'hook:pre-commit-lint')!.cells[key].enabled).toBe(false);
   });
 });

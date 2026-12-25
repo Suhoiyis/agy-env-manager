@@ -4,6 +4,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import type {
   AppConfig,
   AppSettingsPatch,
+  AssetKind,
   AssetsMatrix,
   BatchToggleAssetsRequest,
   BootstrapState,
@@ -11,12 +12,18 @@ import type {
   ConversationDetail,
   ConversationSummary,
   EnvSwitchedEvent,
+  GlobalInstancePrefs,
+  GlobalPrefsState,
+  GlobalPrefsSyncResult,
+  InstancePrefsStatus,
   InstanceProfile,
   InstanceViewItem,
   InstancesSnapshot,
   MountMode,
+  NewInstanceSyncOptions,
   RemoteControlSettings,
   RunningInstance,
+  SyncInstancePrefsResult,
   SyncTargetAssetsRequest,
   ToggleAssetRequest,
   UpdateRemoteControlRequest,
@@ -132,9 +139,113 @@ export async function refreshInstances(): Promise<InstancesSnapshot> {
   return buildMockInstancesSnapshot();
 }
 
-export async function saveInstance(profile: InstanceProfile): Promise<InstancesSnapshot> {
+function resolveMockPrimary(config: AppConfig): InstanceProfile | undefined {
+  const explicit = config.globalInstancePrefs?.primaryInstanceId?.trim() ?? '';
+  if (explicit) {
+    const found = config.instances.find((i) => i.id === explicit);
+    if (found) return found;
+  }
+  return (
+    config.instances.find((i) => !i.preferredDistro.trim() && !i.isolateHome) ??
+    config.instances.find((i) => !i.preferredDistro.trim()) ??
+    config.instances[0]
+  );
+}
+
+function defaultMockGlobalPrefs(): GlobalInstancePrefs {
+  return {
+    initialized: false,
+    keepComputerAwake: false,
+    runInBackground: false,
+    enableNotifications: true,
+    enableSounds: true,
+    autoUpdatePolicy: 'primary-only',
+    primaryInstanceId: '',
+  };
+}
+
+function expectedMockAutoUpdate(
+  prefs: GlobalInstancePrefs,
+  primaryId: string,
+  instanceId: string,
+): boolean {
+  if (prefs.autoUpdatePolicy === 'all-on') return true;
+  if (prefs.autoUpdatePolicy === 'all-off') return false;
+  return Boolean(primaryId) && instanceId === primaryId;
+}
+
+function resolveMockConfigKey(profile: InstanceProfile): string {
+  const isolatedCfg = profile.isolateHome && profile.isolateConfig;
+  const distro = profile.lastSeenDistro || profile.preferredDistro;
+  if (!distro.trim()) {
+    const home = isolatedCfg ? profile.homeDir || `${profile.userDataDir}\\Home` : 'C:\\Users\\32188';
+    return `win:${normalizeMockPath(`${home}\\.gemini\\config`)}`;
+  }
+  const root = isolatedCfg
+    ? profile.wslHomeDir?.trim() || `/home/yua/.agy-instances/${profile.id}`
+    : distro.toLowerCase() === 'ubuntu'
+      ? '/home/ikun'
+      : '/home/yua';
+  return `wsl:${distro.toLowerCase()}:${root.replace(/\/+$/, '')}/.gemini/config`;
+}
+
+function computeMockInstancePrefsStatus(instanceId: string): InstancePrefsStatus {
+  const profile = mockStore.config.instances.find((i) => i.id === instanceId);
+  if (!profile) throw new Error(`未找到实例：${instanceId}`);
+  const prefs = mockStore.config.globalInstancePrefs ?? defaultMockGlobalPrefs();
+  const primary = resolveMockPrimary(mockStore.config);
+  const primaryId = primary?.id ?? '';
+  const isPrimary = Boolean(primaryId) && profile.id === primaryId;
+  const expectedAutoUpdate = expectedMockAutoUpdate(prefs, primaryId, profile.id);
+
+  const udKey = normalizeMockPath(profile.userDataDir);
+  const appStore = mockStore.appStorageByUd[udKey] ?? {
+    keepComputerAwake: false,
+    runInBackground: false,
+    autoCheckForUpdates: true,
+  };
+  const cfgKey = resolveMockConfigKey(profile);
+  const notif = mockStore.notifByConfigKey[cfgKey] ?? {
+    enableNotifications: true,
+    enableSounds: true,
+  };
+
+  const driftLabels: string[] = [];
+  if (appStore.keepComputerAwake !== prefs.keepComputerAwake) driftLabels.push('防止休眠');
+  if (appStore.runInBackground !== prefs.runInBackground) driftLabels.push('保留在托盘');
+  if (appStore.autoCheckForUpdates !== expectedAutoUpdate) driftLabels.push('自动更新');
+  if (notif.enableNotifications !== prefs.enableNotifications) driftLabels.push('系统通知');
+  if (notif.enableSounds !== prefs.enableSounds) driftLabels.push('事件提示音');
+
+  const sharedConfigWith = mockStore.config.instances
+    .filter((other) => other.id !== profile.id && resolveMockConfigKey(other) === cfgKey)
+    .map((other) => other.name);
+
+  return {
+    keepComputerAwake: appStore.keepComputerAwake,
+    runInBackground: appStore.runInBackground,
+    autoCheckForUpdates: appStore.autoCheckForUpdates,
+    enableNotifications: notif.enableNotifications,
+    enableSounds: notif.enableSounds,
+    expectedAutoUpdate,
+    isPrimary,
+    aligned: driftLabels.length === 0,
+    driftLabels,
+    sharedConfigWith,
+  };
+}
+
+export async function saveInstance(
+  profile: InstanceProfile,
+  templateInstanceId?: string | null,
+  syncOptions?: NewInstanceSyncOptions | null,
+): Promise<InstancesSnapshot> {
   if (isTauriRuntime()) {
-    return invoke<InstancesSnapshot>('save_instance', { profile });
+    return invoke<InstancesSnapshot>('save_instance', {
+      profile,
+      templateInstanceId: templateInstanceId ?? null,
+      syncOptions: syncOptions ?? null,
+    });
   }
   const existingIndex = mockStore.config.instances.findIndex((i) => i.id === profile.id);
   assertNoMockConflict(profile, existingIndex >= 0 ? profile.id : undefined);
@@ -147,6 +258,74 @@ export async function saveInstance(profile: InstanceProfile): Promise<InstancesS
     mockStore.config.instances[existingIndex] = next;
   } else {
     mockStore.config.instances.push(next);
+    const prefs = mockStore.config.globalInstancePrefs ?? defaultMockGlobalPrefs();
+    const primary = resolveMockPrimary(mockStore.config);
+    mockStore.appStorageByUd[normalizeMockPath(next.userDataDir)] = {
+      keepComputerAwake: prefs.keepComputerAwake,
+      runInBackground: prefs.runInBackground,
+      autoCheckForUpdates: expectedMockAutoUpdate(prefs, primary?.id ?? '', next.id),
+    };
+    const cfgKey = resolveMockConfigKey(next);
+    mockStore.notifByConfigKey[cfgKey] = {
+      enableNotifications: prefs.enableNotifications,
+      enableSounds: prefs.enableSounds,
+    };
+    const distro = next.preferredDistro.trim();
+    const envTargetKey = `inst:${next.id}`;
+    mockStore.environments.push({
+      key: envTargetKey,
+      label: next.name,
+      kind: distro ? 'wsl' : next.isolateHome && next.isolateConfig ? 'isolated-home' : 'windows',
+      targetType: 'instance',
+      instanceId: next.id,
+      distro,
+      homeDir: distro ? `/home/yua/.agy-instances/${next.id}` : next.homeDir || `${next.userDataDir}\\Home`,
+      isolated: next.isolateHome && next.isolateConfig,
+      running: false,
+      configDirKey: cfgKey,
+      sharedWith: [],
+      configPath: `${next.userDataDir}\\.gemini\\config`,
+    });
+    for (const row of mockStore.matrixRows) {
+      if (!row.cells[envTargetKey]) {
+        row.cells[envTargetKey] = {
+          enabled: false,
+          present: false,
+          disabledStaged: false,
+          mountMode: distro && row.kind === 'skill' ? mockStore.config.defaultWslMountMode : 'copy',
+          isSymlink: false,
+          symlinkTarget: '',
+          managedByExternal: row.origin !== 'library',
+          blockedReason: null,
+          contentHash: '',
+        };
+      }
+    }
+
+    const opts = syncOptions ?? {
+      syncUserSettings: true,
+      syncSkills: false,
+      syncPlugins: false,
+      syncRules: false,
+      syncMcp: false,
+      syncHooks: false,
+    };
+    const tplId = templateInstanceId?.trim();
+    const kinds: AssetKind[] = [];
+    if (opts.syncSkills) kinds.push('skill');
+    if (opts.syncPlugins) kinds.push('plugin');
+    if (opts.syncRules) kinds.push('rule');
+    if (opts.syncMcp) kinds.push('mcp');
+    if (opts.syncHooks) kinds.push('hook');
+    if (tplId && tplId !== '__none__' && kinds.length > 0) {
+      const srcEnvKey = `inst:${tplId}`;
+      for (const row of mockStore.matrixRows) {
+        if (!kinds.includes(row.kind)) continue;
+        const srcCell = row.cells[srcEnvKey];
+        if (!srcCell?.enabled) continue;
+        applyMockToggle(row.id, envTargetKey, true, srcCell.mountMode, true, srcEnvKey);
+      }
+    }
   }
   return buildMockInstancesSnapshot();
 }
@@ -263,32 +442,63 @@ function applyMockToggle(
   envKey: string,
   enabled: boolean,
   requestedMode?: MountMode,
-): void {
+  overwrite?: boolean,
+  sourceEnvKey?: string,
+): string | null {
   const row = mockStore.matrixRows.find((r) => r.id === assetId);
-  if (!row) return;
+  if (!row) return null;
   const target = mockStore.environments.find((e) => e.key === envKey);
-  if (!target) return;
+  if (!target) return null;
   const prev = row.cells[envKey];
+  const srcCell = sourceEnvKey ? row.cells[sourceEnvKey] : undefined;
   const mode: MountMode = requestedMode ?? prev?.mountMode ?? mockStore.config.defaultWslMountMode;
   const isWslSkill = row.kind === 'skill' && target.kind === 'wsl';
+  const isMcp = row.kind === 'mcp';
+  const isHook = row.kind === 'hook';
+  const isRule = row.kind === 'rule';
+  const nextHash =
+    enabled && (overwrite || !prev?.enabled) && srcCell?.contentHash
+      ? srcCell.contentHash
+      : prev?.contentHash ?? '';
   const nextCell = {
     enabled,
-    present: enabled,
-    disabledStaged: !enabled && row.kind === 'skill' && mode === 'copy',
-    mountMode: mode,
+    present: isMcp || isHook ? enabled || Boolean(prev?.present) : enabled,
+    disabledStaged:
+      isMcp || isHook
+        ? !enabled && Boolean(prev?.present)
+        : !enabled && (isRule || (row.kind === 'skill' && mode === 'copy')),
+    mountMode: isMcp || isHook || isRule ? 'copy' : mode,
     isSymlink: enabled && isWslSkill && mode === 'symlink',
     symlinkTarget:
       enabled && isWslSkill && mode === 'symlink'
         ? `/mnt/c/Users/32188/AppData/Roaming/AgyEnvManager/library/skills/${row.name}`
         : '',
-    managedByExternal: prev?.managedByExternal ?? false,
+    managedByExternal: prev?.managedByExternal ?? row.origin !== 'library',
     blockedReason: null,
+    contentHash: nextHash,
   };
   for (const peer of mockStore.environments) {
     if (peer.configDirKey === target.configDirKey) {
       row.cells[peer.key] = { ...nextCell };
     }
   }
+  if (enabled && isMcp && row.mcpMeta?.transport === 'stdio') {
+    if (target.kind === 'wsl' && row.mcpMeta.hasWindowsPath) {
+      return `MCP ${row.name} 包含 Windows 路径或 .exe/.cmd 命令，同步到 WSL ${target.distro} 后可能无法启动，请检查 command/args`;
+    }
+    if (target.kind !== 'wsl' && row.mcpMeta.hasPosixPath) {
+      return `MCP ${row.name} 包含 Linux 路径，同步到 Windows 后可能无法启动，请检查 command/args`;
+    }
+  }
+  if (enabled && isHook && row.hookMeta) {
+    if (target.kind === 'wsl' && row.hookMeta.hasWindowsPath) {
+      return `Hook ${row.name} 包含 Windows 命令或路径（.ps1/.cmd/盘符），同步到 WSL ${target.distro} 后可能无法执行`;
+    }
+    if (target.kind !== 'wsl' && row.hookMeta.hasPosixPath) {
+      return `Hook ${row.name} 包含 Linux 命令或路径（.sh/bash//usr），同步到 Windows 后可能无法执行`;
+    }
+  }
+  return null;
 }
 
 export async function toggleAssetEnv(request: ToggleAssetRequest): Promise<AssetsMatrix> {
@@ -297,31 +507,80 @@ export async function toggleAssetEnv(request: ToggleAssetRequest): Promise<Asset
   }
   const row = mockStore.matrixRows.find((r) => r.id === request.assetId);
   if (!row) throw new Error('未找到目标资产');
-  applyMockToggle(request.assetId, request.envKey, request.enabled, request.mountMode);
-  return buildMockMatrix(mockStore);
+  const warning = applyMockToggle(
+    request.assetId,
+    request.envKey,
+    request.enabled,
+    request.mountMode,
+    request.overwrite,
+    request.sourceEnvKey,
+  );
+  const next = buildMockMatrix(mockStore);
+  if (warning) next.warnings = [warning];
+  return next;
 }
 
 export async function batchToggleAssets(request: BatchToggleAssetsRequest): Promise<AssetsMatrix> {
   if (isTauriRuntime()) {
     return invoke<AssetsMatrix>('batch_toggle_assets', { request });
   }
+  const warnings: string[] = [];
   for (const assetId of request.assetIds) {
-    applyMockToggle(assetId, request.envKey, request.enabled, request.mountMode);
+    const w = applyMockToggle(
+      assetId,
+      request.envKey,
+      request.enabled,
+      request.mountMode,
+      request.overwrite,
+      request.sourceEnvKey,
+    );
+    if (w) warnings.push(w);
   }
-  return buildMockMatrix(mockStore);
+  const next = buildMockMatrix(mockStore);
+  next.warnings = warnings;
+  return next;
 }
 
 export async function syncTargetAssets(request: SyncTargetAssetsRequest): Promise<AssetsMatrix> {
   if (isTauriRuntime()) {
     return invoke<AssetsMatrix>('sync_target_assets', { request });
   }
+  const mode = request.mode ?? 'merge';
+  const overwriteExisting = request.overwriteExisting ?? true;
+  const warnings: string[] = [];
   for (const row of mockStore.matrixRows) {
-    if (request.kindFilter && row.kind !== request.kindFilter) continue;
+    if (request.kinds && request.kinds.length > 0) {
+      if (!request.kinds.includes(row.kind)) continue;
+    } else if (request.kindFilter && row.kind !== request.kindFilter) {
+      continue;
+    }
     const srcCell = row.cells[request.sourceEnvKey];
     if (!srcCell) continue;
-    applyMockToggle(row.id, request.targetEnvKey, srcCell.enabled, srcCell.mountMode);
+    const dstCell = row.cells[request.targetEnvKey];
+    if (srcCell.enabled) {
+      const diff =
+        Boolean(srcCell.contentHash) &&
+        Boolean(dstCell?.contentHash) &&
+        srcCell.contentHash !== dstCell?.contentHash;
+      if (!dstCell?.enabled || (overwriteExisting && diff)) {
+        const w = applyMockToggle(
+          row.id,
+          request.targetEnvKey,
+          true,
+          srcCell.mountMode,
+          overwriteExisting && diff,
+          request.sourceEnvKey,
+        );
+        if (w) warnings.push(w);
+      }
+    } else if (mode === 'mirror' && dstCell?.enabled) {
+      const w = applyMockToggle(row.id, request.targetEnvKey, false, srcCell.mountMode);
+      if (w) warnings.push(w);
+    }
   }
-  return buildMockMatrix(mockStore);
+  const next = buildMockMatrix(mockStore);
+  next.warnings = warnings;
+  return next;
 }
 
 export async function getInstanceRemoteControl(
@@ -369,17 +628,144 @@ export async function updateInstanceRemoteControl(
   };
 }
 
-export async function ingestAssetToLibrary(assetId: string): Promise<AssetsMatrix> {
+export async function getGlobalInstancePrefs(): Promise<GlobalPrefsState> {
   if (isTauriRuntime()) {
-    return invoke<AssetsMatrix>('ingest_asset_to_library', { assetId });
+    return invoke<GlobalPrefsState>('get_global_instance_prefs');
+  }
+  const prefs = mockStore.config.globalInstancePrefs ?? defaultMockGlobalPrefs();
+  const primary = resolveMockPrimary(mockStore.config);
+  return {
+    prefs: { ...prefs },
+    resolvedPrimaryId: primary?.id ?? '',
+    resolvedPrimaryName: primary?.name ?? '',
+  };
+}
+
+export async function saveGlobalInstancePrefs(
+  prefs: GlobalInstancePrefs,
+): Promise<GlobalPrefsSyncResult> {
+  if (isTauriRuntime()) {
+    return invoke<GlobalPrefsSyncResult>('save_global_instance_prefs', { prefs });
+  }
+  const nextPrefs: GlobalInstancePrefs = { ...prefs, initialized: true };
+  mockStore.config.globalInstancePrefs = nextPrefs;
+  const primary = resolveMockPrimary(mockStore.config);
+  const primaryId = primary?.id ?? '';
+  const runningNeedRestart: string[] = [];
+
+  for (const inst of mockStore.config.instances) {
+    const udKey = normalizeMockPath(inst.userDataDir);
+    mockStore.appStorageByUd[udKey] = {
+      keepComputerAwake: nextPrefs.keepComputerAwake,
+      runInBackground: nextPrefs.runInBackground,
+      autoCheckForUpdates: expectedMockAutoUpdate(nextPrefs, primaryId, inst.id),
+    };
+    const cfgKey = resolveMockConfigKey(inst);
+    mockStore.notifByConfigKey[cfgKey] = {
+      enableNotifications: nextPrefs.enableNotifications,
+      enableSounds: nextPrefs.enableSounds,
+    };
+    if (mockStore.runningByUd[udKey]) {
+      runningNeedRestart.push(inst.name);
+    }
+  }
+
+  return {
+    prefs: { ...nextPrefs },
+    resolvedPrimaryId: primaryId,
+    resolvedPrimaryName: primary?.name ?? '',
+    syncedInstances: mockStore.config.instances.length,
+    runningNeedRestart,
+    warnings: [],
+  };
+}
+
+export async function getInstancePrefsStatus(
+  instanceId: string,
+): Promise<InstancePrefsStatus> {
+  if (isTauriRuntime()) {
+    return invoke<InstancePrefsStatus>('get_instance_prefs_status', { instanceId });
+  }
+  return computeMockInstancePrefsStatus(instanceId);
+}
+
+export async function syncInstancePrefs(
+  instanceId: string,
+  templateInstanceId?: string | null,
+): Promise<SyncInstancePrefsResult> {
+  if (isTauriRuntime()) {
+    return invoke<SyncInstancePrefsResult>('sync_instance_prefs', {
+      instanceId,
+      templateInstanceId: templateInstanceId ?? null,
+    });
+  }
+  const profile = mockStore.config.instances.find((i) => i.id === instanceId);
+  if (!profile) throw new Error(`未找到实例：${instanceId}`);
+  const prefs = mockStore.config.globalInstancePrefs ?? defaultMockGlobalPrefs();
+  const primary = resolveMockPrimary(mockStore.config);
+  const udKey = normalizeMockPath(profile.userDataDir);
+  mockStore.appStorageByUd[udKey] = {
+    keepComputerAwake: prefs.keepComputerAwake,
+    runInBackground: prefs.runInBackground,
+    autoCheckForUpdates: expectedMockAutoUpdate(prefs, primary?.id ?? '', profile.id),
+  };
+  const cfgKey = resolveMockConfigKey(profile);
+  mockStore.notifByConfigKey[cfgKey] = {
+    enableNotifications: prefs.enableNotifications,
+    enableSounds: prefs.enableSounds,
+  };
+  const hasTemplate =
+    Boolean(templateInstanceId) &&
+    templateInstanceId !== '__none__' &&
+    templateInstanceId !== instanceId;
+  return {
+    status: computeMockInstancePrefsStatus(instanceId),
+    runningNeedRestart: Boolean(mockStore.runningByUd[udKey]),
+    inheritedKeys: hasTemplate ? 6 : 0,
+  };
+}
+
+function applyMockIngest(row: MockStore['matrixRows'][number]): void {
+  row.origin = 'library';
+  if (row.kind === 'mcp') {
+    row.sourcePath = `${mockStore.config.libraryRoot}\\mcp\\${row.name}.json`;
+  } else if (row.kind === 'hook') {
+    row.sourcePath = `${mockStore.config.libraryRoot}\\hooks\\${row.name}.json`;
+  } else if (row.kind === 'rule') {
+    row.sourcePath = `${mockStore.config.libraryRoot}\\rules\\${row.name.replace('/', '\\')}`;
+  } else {
+    const folder = row.kind === 'skill' ? 'skills' : 'plugins';
+    row.sourcePath = `${mockStore.config.libraryRoot}\\${folder}\\${row.name}`;
+  }
+  for (const key of Object.keys(row.cells)) {
+    row.cells[key].managedByExternal = false;
+  }
+}
+
+export async function ingestAssetToLibrary(
+  assetId: string,
+  sourceEnvKey?: string | null,
+): Promise<AssetsMatrix> {
+  if (isTauriRuntime()) {
+    return invoke<AssetsMatrix>('ingest_asset_to_library', {
+      assetId,
+      sourceEnvKey: sourceEnvKey ?? null,
+    });
   }
   const row = mockStore.matrixRows.find((r) => r.id === assetId);
   if (!row) throw new Error('未找到目标资产');
-  row.origin = 'library';
-  const folder = row.kind === 'skill' ? 'skills' : 'plugins';
-  row.sourcePath = `${mockStore.config.libraryRoot}\\${folder}\\${row.name}`;
-  for (const key of Object.keys(row.cells)) {
-    row.cells[key].managedByExternal = false;
+  applyMockIngest(row);
+  return buildMockMatrix(mockStore);
+}
+
+export async function ingestAllExternalToLibrary(): Promise<AssetsMatrix> {
+  if (isTauriRuntime()) {
+    return invoke<AssetsMatrix>('ingest_all_external_to_library');
+  }
+  for (const row of mockStore.matrixRows) {
+    if (row.origin === 'external') {
+      applyMockIngest(row);
+    }
   }
   return buildMockMatrix(mockStore);
 }

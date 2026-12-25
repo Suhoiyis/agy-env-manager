@@ -1,7 +1,91 @@
 export type EnvPolicy = 'auto-follow' | 'locked';
-export type AssetKind = 'skill' | 'plugin';
+export type AssetKind = 'skill' | 'plugin' | 'mcp' | 'rule' | 'hook';
+export type SyncMode = 'merge' | 'mirror';
+
+export interface McpMetadata {
+  transport: 'http' | 'stdio' | 'unknown';
+  summary: string;
+  hasWindowsPath: boolean;
+  hasPosixPath: boolean;
+  envKeys: string[];
+  headerKeys: string[];
+}
+
+export interface RuleMetadata {
+  scope: 'root' | 'rules-dir';
+  sizeBytes: number;
+  preview: string;
+}
+
+export interface HookMetadata {
+  events: string[];
+  summary: string;
+  hasWindowsPath: boolean;
+  hasPosixPath: boolean;
+}
+
+export interface PluginBundleMeta {
+  skillCount: number;
+  mcpCount: number;
+  hookCount: number;
+  ruleCount: number;
+}
+
+export interface NewInstanceSyncOptions {
+  syncUserSettings: boolean;
+  syncSkills: boolean;
+  syncPlugins: boolean;
+  syncRules: boolean;
+  syncMcp: boolean;
+  syncHooks: boolean;
+}
 export type AssetOrigin = 'library' | 'external' | 'auto-sync';
 export type MountMode = 'symlink' | 'copy';
+export type AutoUpdatePolicy = 'primary-only' | 'all-on' | 'all-off';
+
+export interface GlobalInstancePrefs {
+  initialized: boolean;
+  keepComputerAwake: boolean;
+  runInBackground: boolean;
+  enableNotifications: boolean;
+  enableSounds: boolean;
+  autoUpdatePolicy: AutoUpdatePolicy;
+  primaryInstanceId: string;
+}
+
+export interface GlobalPrefsState {
+  prefs: GlobalInstancePrefs;
+  resolvedPrimaryId: string;
+  resolvedPrimaryName: string;
+}
+
+export interface GlobalPrefsSyncResult {
+  prefs: GlobalInstancePrefs;
+  resolvedPrimaryId: string;
+  resolvedPrimaryName: string;
+  syncedInstances: number;
+  runningNeedRestart: string[];
+  warnings: string[];
+}
+
+export interface InstancePrefsStatus {
+  keepComputerAwake: boolean;
+  runInBackground: boolean;
+  autoCheckForUpdates: boolean;
+  enableNotifications: boolean;
+  enableSounds: boolean;
+  expectedAutoUpdate: boolean;
+  isPrimary: boolean;
+  aligned: boolean;
+  driftLabels: string[];
+  sharedConfigWith: string[];
+}
+
+export interface SyncInstancePrefsResult {
+  status: InstancePrefsStatus;
+  runningNeedRestart: boolean;
+  inheritedKeys: number;
+}
 
 export interface InstanceProfile {
   id: string;
@@ -49,6 +133,7 @@ export interface AppConfig {
   defaultIsolateConfig: boolean;
   defaultIsolateConversations: boolean;
   defaultIsolateUserProfile: boolean;
+  globalInstancePrefs?: GlobalInstancePrefs;
   instances: InstanceProfile[];
 }
 
@@ -102,6 +187,7 @@ export interface AssetCellState {
   symlinkTarget: string;
   managedByExternal: boolean;
   blockedReason: string | null;
+  contentHash?: string;
 }
 
 export interface AssetMatrixRow {
@@ -112,6 +198,10 @@ export interface AssetMatrixRow {
   version: string;
   sourcePath: string;
   windowsOnly: boolean;
+  mcpMeta?: McpMetadata;
+  ruleMeta?: RuleMetadata;
+  hookMeta?: HookMetadata;
+  pluginMeta?: PluginBundleMeta;
   cells: Record<string, AssetCellState>;
 }
 
@@ -167,6 +257,8 @@ export interface ToggleAssetRequest {
   envKey: string;
   enabled: boolean;
   mountMode?: MountMode;
+  overwrite?: boolean;
+  sourceEnvKey?: string;
 }
 
 export interface BatchToggleAssetsRequest {
@@ -174,12 +266,17 @@ export interface BatchToggleAssetsRequest {
   assetIds: string[];
   enabled: boolean;
   mountMode?: MountMode;
+  overwrite?: boolean;
+  sourceEnvKey?: string;
 }
 
 export interface SyncTargetAssetsRequest {
   sourceEnvKey: string;
   targetEnvKey: string;
   kindFilter?: AssetKind;
+  kinds?: AssetKind[];
+  mode?: SyncMode;
+  overwriteExisting?: boolean;
 }
 
 export interface RemoteControlSettings {

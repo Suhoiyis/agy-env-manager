@@ -19,6 +19,11 @@ export interface MockStore {
   matrixRows: AssetMatrixRow[];
   conversations: ConversationDetail[];
   remoteControlByConfigKey: Record<string, { enabled: boolean; hostname: string }>;
+  appStorageByUd: Record<
+    string,
+    { keepComputerAwake: boolean; runInBackground: boolean; autoCheckForUpdates: boolean }
+  >;
+  notifByConfigKey: Record<string, { enableNotifications: boolean; enableSounds: boolean }>;
 }
 
 export function createInitialMockStore(): MockStore {
@@ -169,11 +174,12 @@ export function createInitialMockStore(): MockStore {
       version: '2.20.22',
       sourcePath: 'C:\\Users\\32188\\.gemini\\config\\plugins\\agy-powertools',
       windowsOnly: false,
+      pluginMeta: { skillCount: 2, mcpCount: 1, hookCount: 1, ruleCount: 0 },
       cells: {
-        'inst:a1b2c3d4': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
-        'inst:e5f6g7h8': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
-        windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
-        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
+        'inst:a1b2c3d4': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: '' },
+        'inst:e5f6g7h8': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: '' },
+        windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: 'pt-v220' },
+        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: '' },
       },
     },
     {
@@ -184,11 +190,12 @@ export function createInitialMockStore(): MockStore {
       version: '7.0.2-agy',
       sourcePath: 'C:\\Users\\32188\\.gemini\\config\\plugins\\superpowers',
       windowsOnly: false,
+      pluginMeta: { skillCount: 14, mcpCount: 0, hookCount: 1, ruleCount: 1 },
       cells: {
-        'inst:a1b2c3d4': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
-        'inst:e5f6g7h8': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
-        windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
-        'wsl:Ubuntu': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
+        'inst:a1b2c3d4': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null, contentHash: 'sp-702' },
+        'inst:e5f6g7h8': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null, contentHash: 'sp-702' },
+        windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null, contentHash: 'sp-702' },
+        'wsl:Ubuntu': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null, contentHash: 'sp-702' },
       },
     },
     {
@@ -199,11 +206,119 @@ export function createInitialMockStore(): MockStore {
       version: '0.0.18',
       sourcePath: 'C:\\Users\\32188\\AppData\\Roaming\\AgyEnvManager\\library\\plugins\\github',
       windowsOnly: false,
+      pluginMeta: { skillCount: 1, mcpCount: 1, hookCount: 0, ruleCount: 0 },
       cells: {
-        'inst:a1b2c3d4': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
-        'inst:e5f6g7h8': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
-        windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
-        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
+        'inst:a1b2c3d4': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null, contentHash: 'gh-018' },
+        'inst:e5f6g7h8': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null, contentHash: 'gh-018' },
+        windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null, contentHash: 'gh-018' },
+        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null, contentHash: '' },
+      },
+    },
+    {
+      id: 'mcp:context7-remote',
+      kind: 'mcp',
+      name: 'context7-remote',
+      origin: 'external',
+      version: '',
+      sourcePath: 'C:\\Users\\32188\\.gemini\\config\\mcp_config.json#context7-remote',
+      windowsOnly: false,
+      mcpMeta: {
+        transport: 'http',
+        summary: 'https://mcp.context7.com/mcp',
+        hasWindowsPath: false,
+        hasPosixPath: false,
+        envKeys: [],
+        headerKeys: ['Authorization'],
+      },
+      cells: {
+        'inst:a1b2c3d4': { enabled: false, present: true, disabledStaged: true, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
+        'inst:e5f6g7h8': { enabled: false, present: true, disabledStaged: true, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
+        windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
+        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
+      },
+    },
+    {
+      id: 'mcp:sqlite-local',
+      kind: 'mcp',
+      name: 'sqlite-local',
+      origin: 'external',
+      version: '',
+      sourcePath: 'C:\\Users\\32188\\.gemini\\config\\mcp_config.json#sqlite-local',
+      windowsOnly: false,
+      mcpMeta: {
+        transport: 'stdio',
+        summary: 'npx -y @modelcontextprotocol/server-sqlite D:\\data\\app.db',
+        hasWindowsPath: true,
+        hasPosixPath: false,
+        envKeys: ['DB_READONLY'],
+        headerKeys: [],
+      },
+      cells: {
+        'inst:a1b2c3d4': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: '' },
+        'inst:e5f6g7h8': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: '' },
+        windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: 'sqlite-v1' },
+        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: '' },
+      },
+    },
+    {
+      id: 'rule:GEMINI.md',
+      kind: 'rule',
+      name: 'GEMINI.md',
+      origin: 'external',
+      version: '',
+      sourcePath: 'C:\\Users\\32188\\.gemini\\config\\GEMINI.md',
+      windowsOnly: false,
+      ruleMeta: {
+        scope: 'root',
+        sizeBytes: 1240,
+        preview: '始终使用简洁中文沟通，修改代码后执行对应测试验证。',
+      },
+      cells: {
+        'inst:a1b2c3d4': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: 'gemini-rule-v1' },
+        'inst:e5f6g7h8': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: 'gemini-rule-v1' },
+        windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: 'gemini-rule-v2' },
+        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: '' },
+      },
+    },
+    {
+      id: 'rule:rules/rust-style.md',
+      kind: 'rule',
+      name: 'rules/rust-style.md',
+      origin: 'library',
+      version: '',
+      sourcePath: 'C:\\Users\\32188\\AppData\\Roaming\\AgyEnvManager\\library\\rules\\rules\\rust-style.md',
+      windowsOnly: false,
+      ruleMeta: {
+        scope: 'rules-dir',
+        sizeBytes: 680,
+        preview: '优先返回 Result<T, String>，避免在生产路径使用 unwrap()。',
+      },
+      cells: {
+        'inst:a1b2c3d4': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null, contentHash: 'rust-style-v1' },
+        'inst:e5f6g7h8': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null, contentHash: 'rust-style-v1' },
+        windows: { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null, contentHash: '' },
+        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null, contentHash: '' },
+      },
+    },
+    {
+      id: 'hook:pre-commit-lint',
+      kind: 'hook',
+      name: 'pre-commit-lint',
+      origin: 'external',
+      version: '',
+      sourcePath: '\\\\wsl.localhost\\archlinux\\home\\yua\\.gemini\\config\\hooks.json#pre-commit-lint',
+      windowsOnly: false,
+      hookMeta: {
+        events: ['PostToolUse'],
+        summary: './scripts/lint.sh --token ••••',
+        hasWindowsPath: false,
+        hasPosixPath: true,
+      },
+      cells: {
+        'inst:a1b2c3d4': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: 'hook-lint-v1' },
+        'inst:e5f6g7h8': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: 'hook-lint-v1' },
+        windows: { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: '' },
+        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null, contentHash: '' },
       },
     },
   ];
@@ -261,6 +376,15 @@ export function createInitialMockStore(): MockStore {
       defaultIsolateConfig: true,
       defaultIsolateConversations: true,
       defaultIsolateUserProfile: true,
+      globalInstancePrefs: {
+        initialized: true,
+        keepComputerAwake: true,
+        runInBackground: true,
+        enableNotifications: true,
+        enableSounds: true,
+        autoUpdatePolicy: 'primary-only',
+        primaryInstanceId: '',
+      },
       instances: [archProfile, ubuntuProfile],
     },
     wslDistros: ['Ubuntu', 'archlinux'],
@@ -310,6 +434,32 @@ export function createInitialMockStore(): MockStore {
       'wsl:ubuntu:/home/ikun/.gemini/config': {
         enabled: false,
         hostname: 'ubuntu-dev',
+      },
+    },
+    appStorageByUd: {
+      [normalizeMockPath(archProfile.userDataDir)]: {
+        keepComputerAwake: true,
+        runInBackground: true,
+        autoCheckForUpdates: true,
+      },
+      [normalizeMockPath(ubuntuProfile.userDataDir)]: {
+        keepComputerAwake: false,
+        runInBackground: true,
+        autoCheckForUpdates: true,
+      },
+    },
+    notifByConfigKey: {
+      'win:c:\\users\\32188\\.gemini\\config': {
+        enableNotifications: true,
+        enableSounds: true,
+      },
+      'wsl:archlinux:/home/yua/.gemini/config': {
+        enableNotifications: true,
+        enableSounds: true,
+      },
+      'wsl:ubuntu:/home/ikun/.gemini/config': {
+        enableNotifications: true,
+        enableSounds: true,
       },
     },
     conversations: [

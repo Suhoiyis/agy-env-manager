@@ -12,14 +12,19 @@ import {
 } from 'lucide-react';
 import type {
   EnvPolicy,
+  InstancePrefsStatus,
   InstanceProfile,
   InstancesSnapshot,
+  InstanceViewItem,
+  NewInstanceSyncOptions,
   RemoteControlSettings,
   RunningInstance,
 } from '../types/models';
 import {
+  getInstancePrefsStatus,
   getInstanceRemoteControl,
   pickDirectory,
+  syncInstancePrefs,
   updateInstanceRemoteControl,
 } from '../api/bridge';
 import { EnvBadge } from '../components/EnvBadge';
@@ -31,7 +36,13 @@ interface InstancesViewProps {
   snapshot: InstancesSnapshot;
   profilesRoot: string;
   defaultIsolation: DefaultIsolationPrefs;
-  onSaveProfile: (profile: InstanceProfile) => Promise<void>;
+  resolvedPrimaryId: string;
+  onSaveProfile: (
+    profile: InstanceProfile,
+    templateInstanceId?: string | null,
+    syncOptions?: NewInstanceSyncOptions | null,
+  ) => Promise<void>;
+  onNotify?: (message: string, kind?: 'info' | 'warn' | 'error') => void;
   onRemoteControlSaved?: (message: string) => void;
   onDeleteProfile: (instanceId: string, deleteData: boolean) => Promise<void>;
   onAdopt: (running: RunningInstance) => Promise<void>;
@@ -43,15 +54,21 @@ interface InstancesViewProps {
 function InlineInstanceEditor({
   profile,
   wslDistros,
+  managedInstances,
+  resolvedPrimaryId,
   profilesRoot,
   onSave,
+  onNotify,
   onRemoteControlSaved,
   onRequestDelete,
 }: {
   profile: InstanceProfile;
   wslDistros: string[];
+  managedInstances: InstanceViewItem[];
+  resolvedPrimaryId: string;
   profilesRoot: string;
   onSave: (p: InstanceProfile) => Promise<void>;
+  onNotify?: (message: string, kind?: 'info' | 'warn' | 'error') => void;
   onRemoteControlSaved?: (message: string) => void;
   onRequestDelete: () => void;
 }) {
@@ -72,7 +89,28 @@ function InlineInstanceEditor({
   const [rcHostname, setRcHostname] = useState('');
   const [rcLoading, setRcLoading] = useState(true);
   const [rcError, setRcError] = useState('');
+  const [prefsStatus, setPrefsStatus] = useState<InstancePrefsStatus | null>(null);
+  const [prefsLoading, setPrefsLoading] = useState(true);
+  const [prefsSyncing, setPrefsSyncing] = useState(false);
+  const [prefsError, setPrefsError] = useState('');
+  const otherInstances = useMemo(
+    () => managedInstances.filter((item) => item.profile.id !== profile.id),
+    [managedInstances, profile.id],
+  );
+  const [prefSourceId, setPrefSourceId] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (otherInstances.length === 0) {
+      setPrefSourceId('');
+      return;
+    }
+    setPrefSourceId((cur) => {
+      if (cur && otherInstances.some((i) => i.profile.id === cur)) return cur;
+      const primary = otherInstances.find((i) => i.profile.id === resolvedPrimaryId);
+      return primary?.profile.id ?? otherInstances[0].profile.id;
+    });
+  }, [otherInstances, resolvedPrimaryId]);
 
   useEffect(() => {
     setName(profile.name);
@@ -109,6 +147,43 @@ function InlineInstanceEditor({
       active = false;
     };
   }, [profile.id]);
+
+  useEffect(() => {
+    let active = true;
+    setPrefsLoading(true);
+    setPrefsError('');
+    getInstancePrefsStatus(profile.id)
+      .then((res) => {
+        if (active) setPrefsStatus(res);
+      })
+      .catch((err) => {
+        if (active) setPrefsError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (active) setPrefsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [profile.id]);
+
+  async function handleSyncPrefs(templateId: string | null) {
+    setPrefsSyncing(true);
+    setPrefsError('');
+    try {
+      const res = await syncInstancePrefs(profile.id, templateId);
+      setPrefsStatus(res.status);
+      const parts = [templateId ? `已同步全局基线并继承 ${res.inheritedKeys} 项通用偏好` : '已对齐全局基线'];
+      if (res.runningNeedRestart) parts.push('重启该实例后生效');
+      onNotify?.(parts.join('，'), 'info');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setPrefsError(msg);
+      onNotify?.(msg, 'error');
+    } finally {
+      setPrefsSyncing(false);
+    }
+  }
 
   const isWsl = preferredDistro.trim().length > 0;
   const needsIsolatedDir = isolateHome && (isolateConfig || isolateConversations);
@@ -295,6 +370,65 @@ function InlineInstanceEditor({
           )}
         </div>
 
+        <span className="exp-label">全局基线</span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {prefsLoading ? (
+            <span className="hint-line">正在读取全局基线同步状态…</span>
+          ) : prefsStatus ? (
+            <>
+              <div className="inline-sync-bar">
+                {prefsStatus.isPrimary && (
+                  <span className="sync-pill primary-tag">基准主实例</span>
+                )}
+                <span className={`sync-pill ${prefsStatus.aligned ? 'ok' : 'drift'}`}>
+                  {prefsStatus.aligned
+                    ? '已与全局同步'
+                    : `与全局有差异：${prefsStatus.driftLabels.join('、')}`}
+                </span>
+                <button
+                  type="button"
+                  className="pill-btn sm"
+                  disabled={prefsSyncing}
+                  onClick={() => void handleSyncPrefs(null)}
+                >
+                  {prefsSyncing ? '同步中…' : '同步全局基线'}
+                </button>
+              </div>
+              {otherInstances.length > 0 && (
+                <div className="inline-sync-bar">
+                  <span className="hint-line">从</span>
+                  <select
+                    className="field-select compact-select"
+                    value={prefSourceId}
+                    disabled={prefsSyncing}
+                    onChange={(e) => setPrefSourceId(e.target.value)}
+                  >
+                    {otherInstances.map((item) => (
+                      <option key={item.profile.id} value={item.profile.id}>
+                        {item.profile.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="pill-btn ring sm"
+                    disabled={prefsSyncing || !prefSourceId}
+                    onClick={() => void handleSyncPrefs(prefSourceId)}
+                  >
+                    同步通用偏好
+                  </button>
+                </div>
+              )}
+              {prefsStatus.sharedConfigWith.length > 0 && (
+                <span className="hint-line">
+                  与 {prefsStatus.sharedConfigWith.join('、')} 共享同一份 config.json，通知与通用偏好会同步生效。
+                </span>
+              )}
+            </>
+          ) : null}
+          {prefsError && <span className="warn-line">{prefsError}</span>}
+        </div>
+
         <span className="exp-label">远程控制</span>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {rcLoading ? (
@@ -355,7 +489,9 @@ export function InstancesView({
   snapshot,
   profilesRoot,
   defaultIsolation,
+  resolvedPrimaryId,
   onSaveProfile,
+  onNotify,
   onRemoteControlSaved,
   onDeleteProfile,
   onAdopt,
@@ -597,8 +733,11 @@ export function InstancesView({
                     <InlineInstanceEditor
                       profile={profile}
                       wslDistros={snapshot.wslDistros}
+                      managedInstances={snapshot.managed}
+                      resolvedPrimaryId={resolvedPrimaryId}
                       profilesRoot={profilesRoot}
                       onSave={handleInlineSave}
+                      onNotify={onNotify}
                       onRemoteControlSaved={onRemoteControlSaved}
                       onRequestDelete={() => setDeleting(profile)}
                     />
@@ -616,6 +755,8 @@ export function InstancesView({
           wslDistros={snapshot.wslDistros}
           profilesRoot={profilesRoot}
           defaultIsolation={defaultIsolation}
+          managedInstances={snapshot.managed}
+          defaultTemplateId={resolvedPrimaryId}
           onClose={() => setCreateOpen(false)}
           onSave={onSaveProfile}
         />

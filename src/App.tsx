@@ -10,12 +10,15 @@ import {
   getAssetsMatrix,
   getBootstrapState,
   getConversationDetail,
+  getGlobalInstancePrefs,
   importConfigBundle,
+  ingestAllExternalToLibrary,
   ingestAssetToLibrary,
   launchInstance,
   listConversations,
   openPathInExplorer,
   refreshInstances,
+  saveGlobalInstancePrefs,
   saveInstance,
   stopInstance,
   subscribeEnvSwitched,
@@ -32,8 +35,11 @@ import type {
   BatchToggleAssetsRequest,
   ConversationDetail,
   ConversationSummary,
+  GlobalInstancePrefs,
+  GlobalPrefsState,
   InstanceProfile,
   InstancesSnapshot,
+  NewInstanceSyncOptions,
   RunningInstance,
   SyncTargetAssetsRequest,
   ToggleAssetRequest,
@@ -55,7 +61,7 @@ import { SettingsView } from './views/SettingsView';
 
 const TAB_TITLES: Record<NavTab, string> = {
   instances: '实例与环境',
-  matrix: '插件与 Skills',
+  matrix: 'Skills、插件与配置',
   conversations: '会话中心',
   settings: '设置与备份',
 };
@@ -80,6 +86,7 @@ export function App() {
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [snapshot, setSnapshot] = useState<InstancesSnapshot | null>(null);
+  const [globalPrefsState, setGlobalPrefsState] = useState<GlobalPrefsState | null>(null);
   const [matrix, setMatrix] = useState<AssetsMatrix | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [selectedDetail, setSelectedDetail] = useState<ConversationDetail | null>(null);
@@ -118,6 +125,12 @@ export function App() {
       setLoading(false);
 
       // Load heavy WSL scans asynchronously after first paint so startup is instant.
+      getGlobalInstancePrefs()
+        .then((gp) => setGlobalPrefsState(gp))
+        .catch(() => {
+          // Non-fatal: Settings tab can retry on demand.
+        });
+
       setMatrixLoading(true);
       getAssetsMatrix()
         .then((m) => setMatrix(m))
@@ -218,12 +231,46 @@ export function App() {
     }
   }
 
-  async function handleSaveProfile(profile: InstanceProfile) {
+  const refreshGlobalPrefs = useCallback(async () => {
+    try {
+      setGlobalPrefsState(await getGlobalInstancePrefs());
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  async function handleSaveGlobalPrefs(prefs: GlobalInstancePrefs) {
     await runAction(async () => {
-      const next = await saveInstance(profile);
+      const res = await saveGlobalInstancePrefs(prefs);
+      setGlobalPrefsState({
+        prefs: res.prefs,
+        resolvedPrimaryId: res.resolvedPrimaryId,
+        resolvedPrimaryName: res.resolvedPrimaryName,
+      });
+      setConfig((prev) => (prev ? { ...prev, globalInstancePrefs: res.prefs } : prev));
+      const restartHint =
+        res.runningNeedRestart.length > 0
+          ? `；运行中的 ${res.runningNeedRestart.join('、')} 重启后生效`
+          : '';
+      pushToast(`已同步全局设置至 ${res.syncedInstances} 个实例${restartHint}`, 'info');
+      for (const w of res.warnings) {
+        pushToast(w, 'warn');
+      }
+    });
+  }
+
+  async function handleSaveProfile(
+    profile: InstanceProfile,
+    templateInstanceId?: string | null,
+    syncOptions?: NewInstanceSyncOptions | null,
+  ) {
+    const isCreate = !profile.id;
+    await runAction(async () => {
+      const next = await saveInstance(profile, templateInstanceId, syncOptions);
       setSnapshot(next);
       setMatrix(await getAssetsMatrix());
-    }, '实例配置已保存');
+      await refreshGlobalPrefs();
+    }, isCreate ? '实例已创建并完成初始同步' : '实例配置已保存');
   }
 
   async function handleDeleteProfile(instanceId: string, deleteData: boolean) {
@@ -231,6 +278,7 @@ export function App() {
       const next = await deleteInstance(instanceId, deleteData);
       setSnapshot(next);
       setMatrix(await getAssetsMatrix());
+      await refreshGlobalPrefs();
     }, deleteData ? '实例与数据目录已移除' : '已移除实例配置');
   }
 
@@ -238,6 +286,7 @@ export function App() {
     await runAction(async () => {
       setSnapshot(await adoptInstance(running));
       setMatrix(await getAssetsMatrix());
+      await refreshGlobalPrefs();
     }, '已纳管实例');
   }
 
@@ -270,28 +319,48 @@ export function App() {
     }
   }
 
+  function targetRunningSuffix(envKey: string): string {
+    const target = matrix?.environments.find((e) => e.key === envKey);
+    return target?.running ? '（运行中实例需新开会话或重启后生效）' : '';
+  }
+
   async function handleToggleAsset(request: ToggleAssetRequest) {
+    const suffix = targetRunningSuffix(request.envKey);
+    const label = request.overwrite
+      ? '已覆盖更新'
+      : request.enabled
+        ? '已启用'
+        : '已无损停用';
     await runAction(async () => {
       applyMatrixResult(await toggleAssetEnv(request));
-    }, request.enabled ? '已启用' : '已无损停用');
+    }, `${label}${suffix}`);
   }
 
   async function handleBatchToggle(request: BatchToggleAssetsRequest) {
+    const suffix = targetRunningSuffix(request.envKey);
     await runAction(async () => {
       applyMatrixResult(await batchToggleAssets(request));
-    }, request.enabled ? `已批量启用 ${request.assetIds.length} 项` : `已批量停用 ${request.assetIds.length} 项`);
+    }, `${request.enabled ? `已批量启用 ${request.assetIds.length} 项` : `已批量停用 ${request.assetIds.length} 项`}${suffix}`);
   }
 
   async function handleSyncTarget(request: SyncTargetAssetsRequest) {
+    const suffix = targetRunningSuffix(request.targetEnvKey);
+    const modeLabel = request.mode === 'mirror' ? '已镜像对齐目标配置' : '已增量合并目标配置';
     await runAction(async () => {
       applyMatrixResult(await syncTargetAssets(request));
-    }, '已同步目标配置');
+    }, `${modeLabel}${suffix}`);
   }
 
-  async function handleIngestAsset(assetId: string) {
+  async function handleIngestAsset(assetId: string, sourceEnvKey?: string) {
     await runAction(async () => {
-      applyMatrixResult(await ingestAssetToLibrary(assetId));
-    }, '已复制收纳至独立总库');
+      applyMatrixResult(await ingestAssetToLibrary(assetId, sourceEnvKey));
+    }, sourceEnvKey ? '已从当前实例刷新总库' : '已复制收纳至独立总库');
+  }
+
+  async function handleIngestAllExternal() {
+    await runAction(async () => {
+      applyMatrixResult(await ingestAllExternalToLibrary());
+    }, '已将所有外部资产收纳至独立总库');
   }
 
   async function handleSelectConversation(summary: ConversationSummary) {
@@ -473,7 +542,9 @@ export function App() {
             isolateConversations: config.defaultIsolateConversations ?? true,
             isolateUserProfile: config.defaultIsolateUserProfile ?? true,
           }}
+          resolvedPrimaryId={globalPrefsState?.resolvedPrimaryId ?? ''}
           onSaveProfile={handleSaveProfile}
+          onNotify={pushToast}
           onRemoteControlSaved={(msg) => pushToast(msg, 'info')}
           onDeleteProfile={handleDeleteProfile}
           onAdopt={handleAdopt}
@@ -493,6 +564,7 @@ export function App() {
             onBatchToggle={handleBatchToggle}
             onSyncTarget={handleSyncTarget}
             onIngest={handleIngestAsset}
+            onIngestAllExternal={handleIngestAllExternal}
             onOpenFolder={handleOpenFolder}
           />
         ) : (
@@ -525,10 +597,13 @@ export function App() {
         <SettingsView
           key="settings"
           config={config}
+          managedInstances={snapshot.managed}
+          globalPrefsState={globalPrefsState}
           theme={theme}
           reduceMotion={reduceMotion}
           onThemeChange={handleThemeChange}
           onReduceMotionChange={handleReduceMotionChange}
+          onSaveGlobalPrefs={handleSaveGlobalPrefs}
           onSaveSettings={handleSaveSettings}
           onExportBundle={handleExportBundle}
           onImportBundle={handleImportBundle}

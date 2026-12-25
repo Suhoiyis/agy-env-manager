@@ -1,6 +1,7 @@
 mod assets_library;
 mod config_io;
 mod conversations;
+mod instance_prefs;
 mod instances;
 mod models;
 mod tray;
@@ -27,7 +28,9 @@ use crate::instances::{
 use crate::models::{
     AppConfig, AppSettingsPatch, AssetKind, AssetOrigin, AssetsMatrix, BatchToggleAssetsRequest,
     BootstrapState, BundleResult, ConversationDetail, ConversationSummary, EnvPolicy,
-    InstanceProfile, InstancesSnapshot, LibraryManifest, RemoteControlSettings, RunningInstance,
+    GlobalInstancePrefs, GlobalPrefsState, GlobalPrefsSyncResult, InstancePrefsStatus,
+    InstanceProfile, InstancesSnapshot, LibraryManifest, NewInstanceSyncOptions,
+    RemoteControlSettings, RunningInstance, SyncInstancePrefsResult, SyncMode,
     SyncTargetAssetsRequest, ToggleAssetRequest, UpdateRemoteControlRequest,
 };
 use crate::wsl::normalize_win_path;
@@ -124,11 +127,14 @@ async fn save_instance(
     app: AppHandle,
     state: State<'_, AppState>,
     mut profile: InstanceProfile,
+    template_instance_id: Option<String>,
+    sync_options: Option<NewInstanceSyncOptions>,
 ) -> Result<InstancesSnapshot, String> {
     let cfg_arc = Arc::clone(&state.config);
+    let manifest_arc = Arc::clone(&state.manifest);
     let running_arc = Arc::clone(&state.running_by_ud);
     let snapshot = run_blocking(move || {
-        {
+        let created_for_init = {
             let mut cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
             let sys_home = assets_library::default_windows_home();
             let is_existing =
@@ -144,20 +150,84 @@ async fn save_instance(
                 &sys_home,
             )?;
 
-            if is_existing {
+            let created = if is_existing {
                 if let Some(slot) = cfg.instances.iter_mut().find(|i| i.id == profile.id) {
                     *slot = profile;
                 }
+                None
             } else {
                 profile.id = Uuid::new_v4().simple().to_string()[..8].to_string();
                 if profile.created_at.is_empty() {
                     profile.created_at = Local::now().to_rfc3339();
                 }
+                let cloned = profile.clone();
                 cfg.instances.push(profile);
-            }
+                Some(cloned)
+            };
 
             save_app_config(&cfg)?;
+            created.map(|p| (cfg.clone(), p))
+        };
+
+        if let Some((cfg_snapshot, new_profile)) = created_for_init {
+            let running_snapshot = running_arc.lock().map_err(|e| e.to_string())?.clone();
+            let opts = sync_options.unwrap_or(NewInstanceSyncOptions {
+                sync_user_settings: true,
+                sync_skills: false,
+                sync_plugins: false,
+                sync_rules: false,
+                sync_mcp: false,
+                sync_hooks: false,
+            });
+            let _ = instance_prefs::initialize_new_instance_prefs(
+                &cfg_snapshot,
+                &running_snapshot,
+                &new_profile,
+                template_instance_id.as_deref(),
+                opts.sync_user_settings,
+            );
+
+            let mut kinds = Vec::new();
+            if opts.sync_skills {
+                kinds.push(AssetKind::Skill);
+            }
+            if opts.sync_plugins {
+                kinds.push(AssetKind::Plugin);
+            }
+            if opts.sync_rules {
+                kinds.push(AssetKind::Rule);
+            }
+            if opts.sync_mcp {
+                kinds.push(AssetKind::Mcp);
+            }
+            if opts.sync_hooks {
+                kinds.push(AssetKind::Hook);
+            }
+            if !kinds.is_empty() {
+                if let Some(tpl_id) = template_instance_id
+                    .as_deref()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty() && *s != "__none__" && *s != new_profile.id)
+                {
+                    if let Ok(mut manifest) = manifest_arc.lock() {
+                        let _ = assets_library::sync_target_assets(
+                            &cfg_snapshot,
+                            &mut manifest,
+                            &running_snapshot,
+                            &SyncTargetAssetsRequest {
+                                source_env_key: format!("inst:{tpl_id}"),
+                                target_env_key: format!("inst:{}", new_profile.id),
+                                kind_filter: None,
+                                kinds: Some(kinds),
+                                mode: Some(SyncMode::Merge),
+                                overwrite_existing: Some(false),
+                            },
+                        );
+                    }
+                }
+            }
         }
+
         refresh_snapshot_with_config(&cfg_arc, &running_arc)
     })
     .await?;
@@ -461,9 +531,88 @@ async fn update_instance_remote_control(
 }
 
 #[tauri::command]
+async fn get_global_instance_prefs(
+    state: State<'_, AppState>,
+) -> Result<GlobalPrefsState, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
+    run_blocking(move || {
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
+        let (result, dirty_cfg) = {
+            let mut cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
+            let (st, dirty) = instance_prefs::get_global_prefs_state(&mut cfg, &running_clone);
+            (st, if dirty { Some(cfg.clone()) } else { None })
+        };
+        if let Some(c) = dirty_cfg {
+            let _ = save_app_config(&c);
+        }
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_global_instance_prefs(
+    state: State<'_, AppState>,
+    mut prefs: GlobalInstancePrefs,
+) -> Result<GlobalPrefsSyncResult, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
+    run_blocking(move || {
+        prefs.initialized = true;
+        let cfg_clone = {
+            let mut cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
+            cfg.global_instance_prefs = prefs;
+            save_app_config(&cfg)?;
+            cfg.clone()
+        };
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
+        instance_prefs::apply_global_prefs_to_all(&cfg_clone, &running_clone)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn get_instance_prefs_status(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<InstancePrefsStatus, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
+    run_blocking(move || {
+        let cfg_clone = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
+        instance_prefs::get_instance_prefs_status(&cfg_clone, &running_clone, &instance_id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn sync_instance_prefs(
+    state: State<'_, AppState>,
+    instance_id: String,
+    template_instance_id: Option<String>,
+) -> Result<SyncInstancePrefsResult, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
+    run_blocking(move || {
+        let cfg_clone = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
+        instance_prefs::sync_existing_instance_prefs(
+            &cfg_clone,
+            &running_clone,
+            &instance_id,
+            template_instance_id.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
 async fn ingest_asset_to_library(
     state: State<'_, AppState>,
     asset_id: String,
+    source_env_key: Option<String>,
 ) -> Result<AssetsMatrix, String> {
     let cfg_arc = Arc::clone(&state.config);
     let manifest_arc = Arc::clone(&state.manifest);
@@ -477,7 +626,24 @@ async fn ingest_asset_to_library(
             &mut manifest,
             &running_clone,
             &asset_id,
+            source_env_key.as_deref(),
         )
+    })
+    .await
+}
+
+#[tauri::command]
+async fn ingest_all_external_to_library(
+    state: State<'_, AppState>,
+) -> Result<AssetsMatrix, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    let manifest_arc = Arc::clone(&state.manifest);
+    let running_arc = Arc::clone(&state.running_by_ud);
+    run_blocking(move || {
+        let cfg_clone = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
+        let mut manifest = manifest_arc.lock().map_err(|e| e.to_string())?;
+        assets_library::ingest_all_external_to_library(&cfg_clone, &mut manifest, &running_clone)
     })
     .await
 }
@@ -613,16 +779,38 @@ async fn import_config_bundle(
             let mut next_manifest = imported.library_manifest;
             for item in &mut next_manifest.items {
                 if item.origin == AssetOrigin::Library {
-                    let folder = if item.kind == AssetKind::Skill {
-                        "skills"
-                    } else {
-                        "plugins"
+                    item.source_path = match item.kind {
+                        AssetKind::Skill => PathBuf::from(&cfg.library_root)
+                            .join("skills")
+                            .join(&item.name)
+                            .to_string_lossy()
+                            .to_string(),
+                        AssetKind::Plugin => PathBuf::from(&cfg.library_root)
+                            .join("plugins")
+                            .join(&item.name)
+                            .to_string_lossy()
+                            .to_string(),
+                        AssetKind::Mcp => PathBuf::from(&cfg.library_root)
+                            .join("mcp")
+                            .join(format!("{}.json", item.name))
+                            .to_string_lossy()
+                            .to_string(),
+                        AssetKind::Rule => {
+                            let base = PathBuf::from(&cfg.library_root).join("rules");
+                            if let Some(f) = item.name.strip_prefix("rules/") {
+                                base.join("rules").join(f)
+                            } else {
+                                base.join(&item.name)
+                            }
+                            .to_string_lossy()
+                            .to_string()
+                        }
+                        AssetKind::Hook => PathBuf::from(&cfg.library_root)
+                            .join("hooks")
+                            .join(format!("{}.json", item.name))
+                            .to_string_lossy()
+                            .to_string(),
                     };
-                    item.source_path = PathBuf::from(&cfg.library_root)
-                        .join(folder)
-                        .join(&item.name)
-                        .to_string_lossy()
-                        .to_string();
                 }
             }
             *manifest = next_manifest;
@@ -705,7 +893,12 @@ pub fn run() {
             sync_target_assets,
             get_instance_remote_control,
             update_instance_remote_control,
+            get_global_instance_prefs,
+            save_global_instance_prefs,
+            get_instance_prefs_status,
+            sync_instance_prefs,
             ingest_asset_to_library,
+            ingest_all_external_to_library,
             list_conversations,
             get_conversation_detail,
             export_conversation_markdown,

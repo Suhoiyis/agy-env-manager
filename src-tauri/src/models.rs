@@ -24,6 +24,79 @@ impl Default for EnvPolicy {
 pub enum AssetKind {
     Skill,
     Plugin,
+    Mcp,
+    Rule,
+    Hook,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleMetadata {
+    pub scope: String,
+    pub size_bytes: u64,
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookMetadata {
+    #[serde(default)]
+    pub events: Vec<String>,
+    pub summary: String,
+    pub has_windows_path: bool,
+    pub has_posix_path: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginBundleMeta {
+    pub skill_count: usize,
+    pub mcp_count: usize,
+    pub hook_count: usize,
+    pub rule_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SyncMode {
+    Merge,
+    Mirror,
+}
+
+impl Default for SyncMode {
+    fn default() -> Self {
+        Self::Merge
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewInstanceSyncOptions {
+    #[serde(default = "default_true")]
+    pub sync_user_settings: bool,
+    #[serde(default = "default_true")]
+    pub sync_skills: bool,
+    #[serde(default = "default_true")]
+    pub sync_plugins: bool,
+    #[serde(default = "default_true")]
+    pub sync_rules: bool,
+    #[serde(default)]
+    pub sync_mcp: bool,
+    #[serde(default)]
+    pub sync_hooks: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpMetadata {
+    pub transport: String,
+    pub summary: String,
+    pub has_windows_path: bool,
+    pub has_posix_path: bool,
+    #[serde(default)]
+    pub env_keys: Vec<String>,
+    #[serde(default)]
+    pub header_keys: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -94,6 +167,53 @@ pub struct InstanceViewItem {
     pub env_mismatch: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum AutoUpdatePolicy {
+    PrimaryOnly,
+    AllOn,
+    AllOff,
+}
+
+impl Default for AutoUpdatePolicy {
+    fn default() -> Self {
+        Self::PrimaryOnly
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalInstancePrefs {
+    #[serde(default)]
+    pub initialized: bool,
+    #[serde(default)]
+    pub keep_computer_awake: bool,
+    #[serde(default)]
+    pub run_in_background: bool,
+    #[serde(default = "default_true")]
+    pub enable_notifications: bool,
+    #[serde(default = "default_true")]
+    pub enable_sounds: bool,
+    #[serde(default)]
+    pub auto_update_policy: AutoUpdatePolicy,
+    #[serde(default)]
+    pub primary_instance_id: String,
+}
+
+impl Default for GlobalInstancePrefs {
+    fn default() -> Self {
+        Self {
+            initialized: false,
+            keep_computer_awake: false,
+            run_in_background: false,
+            enable_notifications: true,
+            enable_sounds: true,
+            auto_update_policy: AutoUpdatePolicy::PrimaryOnly,
+            primary_instance_id: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -109,6 +229,8 @@ pub struct AppConfig {
     pub default_isolate_conversations: bool,
     #[serde(default = "default_true")]
     pub default_isolate_user_profile: bool,
+    #[serde(default)]
+    pub global_instance_prefs: GlobalInstancePrefs,
     pub instances: Vec<InstanceProfile>,
 }
 
@@ -207,6 +329,8 @@ pub struct AssetCellState {
     pub symlink_target: String,
     pub managed_by_external: bool,
     pub blocked_reason: Option<String>,
+    #[serde(default)]
+    pub content_hash: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -219,6 +343,14 @@ pub struct AssetMatrixRow {
     pub version: String,
     pub source_path: String,
     pub windows_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_meta: Option<McpMetadata>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_meta: Option<RuleMetadata>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_meta: Option<HookMetadata>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_meta: Option<PluginBundleMeta>,
     pub cells: HashMap<String, AssetCellState>,
 }
 
@@ -238,6 +370,10 @@ pub struct ToggleAssetRequest {
     pub env_key: String,
     pub enabled: bool,
     pub mount_mode: Option<MountMode>,
+    #[serde(default)]
+    pub overwrite: Option<bool>,
+    #[serde(default)]
+    pub source_env_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -247,6 +383,10 @@ pub struct BatchToggleAssetsRequest {
     pub asset_ids: Vec<String>,
     pub enabled: bool,
     pub mount_mode: Option<MountMode>,
+    #[serde(default)]
+    pub overwrite: Option<bool>,
+    #[serde(default)]
+    pub source_env_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -255,6 +395,12 @@ pub struct SyncTargetAssetsRequest {
     pub source_env_key: String,
     pub target_env_key: String,
     pub kind_filter: Option<AssetKind>,
+    #[serde(default)]
+    pub kinds: Option<Vec<AssetKind>>,
+    #[serde(default)]
+    pub mode: Option<SyncMode>,
+    #[serde(default)]
+    pub overwrite_existing: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -272,6 +418,48 @@ pub struct UpdateRemoteControlRequest {
     pub instance_id: String,
     pub enabled: bool,
     pub hostname: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalPrefsState {
+    pub prefs: GlobalInstancePrefs,
+    pub resolved_primary_id: String,
+    pub resolved_primary_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalPrefsSyncResult {
+    pub prefs: GlobalInstancePrefs,
+    pub resolved_primary_id: String,
+    pub resolved_primary_name: String,
+    pub synced_instances: usize,
+    pub running_need_restart: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstancePrefsStatus {
+    pub keep_computer_awake: bool,
+    pub run_in_background: bool,
+    pub auto_check_for_updates: bool,
+    pub enable_notifications: bool,
+    pub enable_sounds: bool,
+    pub expected_auto_update: bool,
+    pub is_primary: bool,
+    pub aligned: bool,
+    pub drift_labels: Vec<String>,
+    pub shared_config_with: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncInstancePrefsResult {
+    pub status: InstancePrefsStatus,
+    pub running_need_restart: bool,
+    pub inherited_keys: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

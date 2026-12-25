@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { FolderOpen, X } from 'lucide-react';
-import type { EnvPolicy, InstanceProfile } from '../types/models';
+import type {
+  EnvPolicy,
+  InstanceProfile,
+  InstanceViewItem,
+  NewInstanceSyncOptions,
+} from '../types/models';
 import { pickDirectory } from '../api/bridge';
 import { SegmentedControl } from './SegmentedControl';
 
@@ -15,8 +20,14 @@ interface InstanceModalProps {
   wslDistros: string[];
   profilesRoot: string;
   defaultIsolation: DefaultIsolationPrefs;
+  managedInstances: InstanceViewItem[];
+  defaultTemplateId: string;
   onClose: () => void;
-  onSave: (profile: InstanceProfile) => Promise<void>;
+  onSave: (
+    profile: InstanceProfile,
+    templateInstanceId?: string | null,
+    syncOptions?: NewInstanceSyncOptions | null,
+  ) => Promise<void>;
 }
 
 export function InstanceModal({
@@ -24,6 +35,8 @@ export function InstanceModal({
   wslDistros,
   profilesRoot,
   defaultIsolation,
+  managedInstances,
+  defaultTemplateId,
   onClose,
   onSave,
 }: InstanceModalProps) {
@@ -48,10 +61,27 @@ export function InstanceModal({
   const [isolateUserProfile, setIsolateUserProfile] = useState(
     existing?.isolateUserProfile ?? defaultIsolation.isolateUserProfile,
   );
+  const [templateInstanceId, setTemplateInstanceId] = useState(
+    defaultTemplateId || managedInstances[0]?.profile.id || '__none__',
+  );
+  const [syncUserSettings, setSyncUserSettings] = useState(true);
+  const [syncRules, setSyncRules] = useState(true);
+  const [syncSkills, setSyncSkills] = useState(true);
+  const [syncPlugins, setSyncPlugins] = useState(true);
+  const [syncMcpTouched, setSyncMcpTouched] = useState(false);
+  const [syncMcpManual, setSyncMcpManual] = useState(true);
+  const [syncHooksTouched, setSyncHooksTouched] = useState(false);
+  const [syncHooksManual, setSyncHooksManual] = useState(true);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const isWsl = preferredDistro.trim().length > 0;
+  const selectedTemplate = managedInstances.find((i) => i.profile.id === templateInstanceId);
+  const templateIsWsl = Boolean(selectedTemplate?.liveDistro.trim());
+  const isCrossOsTemplate =
+    selectedTemplate !== undefined && selectedTemplate !== null && templateIsWsl !== isWsl;
+  const effectiveSyncMcp = syncMcpTouched ? syncMcpManual : !isCrossOsTemplate;
+  const effectiveSyncHooks = syncHooksTouched ? syncHooksManual : !isCrossOsTemplate;
   const needsIsolatedDir = isolateHome && (isolateConfig || isolateConversations);
   const distroOptions = [...wslDistros];
   if (preferredDistro && !distroOptions.includes(preferredDistro)) {
@@ -110,7 +140,19 @@ export function InstanceModal({
 
     setSaving(true);
     try {
-      await onSave(next);
+      const chosenTemplate =
+        !isEdit && templateInstanceId !== '__none__' ? templateInstanceId : null;
+      const syncOptions: NewInstanceSyncOptions | null = chosenTemplate
+        ? {
+            syncUserSettings,
+            syncSkills,
+            syncPlugins,
+            syncRules,
+            syncMcp: effectiveSyncMcp,
+            syncHooks: effectiveSyncHooks,
+          }
+        : null;
+      await onSave(next, chosenTemplate, syncOptions);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -194,6 +236,94 @@ export function InstanceModal({
               </button>
             </div>
           </div>
+
+          {!isEdit && managedInstances.length > 0 && (
+            <div className="form-row">
+              <label className="form-label" htmlFor="inst-template">继承设置模板</label>
+              <select
+                id="inst-template"
+                className="field-select"
+                value={templateInstanceId}
+                onChange={(e) => setTemplateInstanceId(e.target.value)}
+              >
+                {managedInstances.map((item) => (
+                  <option key={item.profile.id} value={item.profile.id}>
+                    {item.profile.name}
+                    {item.profile.id === defaultTemplateId ? '（基准主实例）' : ''}
+                  </option>
+                ))}
+                <option value="__none__">仅应用全局统一基线（不继承其他偏好）</option>
+              </select>
+              <span className="hint-line">
+                自动写入防休眠、托盘、通知、提示音与更新策略；继承模板时会安全剥离远程控制与窗口运行态（跨 OS 自动跳过 shell 启动脚本）。
+              </span>
+              {templateInstanceId !== '__none__' && (
+                <>
+                  <div className="sync-check-grid">
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={syncUserSettings}
+                        onChange={(e) => setSyncUserSettings(e.target.checked)}
+                      />
+                      <span>通用偏好（主题/语言/沙盒等）</span>
+                    </label>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={syncRules}
+                        onChange={(e) => setSyncRules(e.target.checked)}
+                      />
+                      <span>全局 Rules（GEMINI.md / rules）</span>
+                    </label>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={syncSkills}
+                        onChange={(e) => setSyncSkills(e.target.checked)}
+                      />
+                      <span>Skills</span>
+                    </label>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={syncPlugins}
+                        onChange={(e) => setSyncPlugins(e.target.checked)}
+                      />
+                      <span>插件</span>
+                    </label>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={effectiveSyncMcp}
+                        onChange={(e) => {
+                          setSyncMcpTouched(true);
+                          setSyncMcpManual(e.target.checked);
+                        }}
+                      />
+                      <span>独立 MCP（mcp_config.json）</span>
+                    </label>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={effectiveSyncHooks}
+                        onChange={(e) => {
+                          setSyncHooksTouched(true);
+                          setSyncHooksManual(e.target.checked);
+                        }}
+                      />
+                      <span>全局 Hooks（hooks.json）</span>
+                    </label>
+                  </div>
+                  {isCrossOsTemplate && (effectiveSyncMcp || effectiveSyncHooks) && (
+                    <span className="warn-line">
+                      跨 Windows / WSL 同步时，本地 stdio MCP 或 Hook 命令路径可能需要手动调整。
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          )}
 
           <div style={{ paddingTop: 2 }}>
             <button

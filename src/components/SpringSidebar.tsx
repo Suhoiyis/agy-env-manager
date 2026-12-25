@@ -227,7 +227,7 @@ export function SpringSidebar({
           />
           <SidebarNavRow
             active={activeTab === 'matrix'}
-            label="插件与 Skills"
+            label="资产与配置"
             count={assetCount}
             icon={<MatrixNavIcon />}
             buttonRef={(el) => {

@@ -18,6 +18,7 @@ export interface MockStore {
   environments: EnvTarget[];
   matrixRows: AssetMatrixRow[];
   conversations: ConversationDetail[];
+  remoteControlByConfigKey: Record<string, { enabled: boolean; hostname: string }>;
 }
 
 export function createInitialMockStore(): MockStore {
@@ -297,6 +298,20 @@ export function createInitialMockStore(): MockStore {
     ],
     environments,
     matrixRows,
+    remoteControlByConfigKey: {
+      'win:c:\\users\\32188\\.gemini\\config': {
+        enabled: true,
+        hostname: 'genshin-impact-deep-ion',
+      },
+      'wsl:archlinux:/home/yua/.gemini/config': {
+        enabled: false,
+        hostname: 'genshin-impact-roving-ember',
+      },
+      'wsl:ubuntu:/home/ikun/.gemini/config': {
+        enabled: false,
+        hostname: 'ubuntu-dev',
+      },
+    },
     conversations: [
       {
         summary: conv1,

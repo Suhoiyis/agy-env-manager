@@ -15,9 +15,11 @@ import type {
   InstanceViewItem,
   InstancesSnapshot,
   MountMode,
+  RemoteControlSettings,
   RunningInstance,
   SyncTargetAssetsRequest,
   ToggleAssetRequest,
+  UpdateRemoteControlRequest,
 } from '../types/models';
 import {
   buildMockMatrix,
@@ -320,6 +322,51 @@ export async function syncTargetAssets(request: SyncTargetAssetsRequest): Promis
     applyMockToggle(row.id, request.targetEnvKey, srcCell.enabled, srcCell.mountMode);
   }
   return buildMockMatrix(mockStore);
+}
+
+export async function getInstanceRemoteControl(
+  instanceId: string,
+): Promise<RemoteControlSettings> {
+  if (isTauriRuntime()) {
+    return invoke<RemoteControlSettings>('get_instance_remote_control', { instanceId });
+  }
+  const target = mockStore.environments.find((e) => e.key === `inst:${instanceId}`);
+  if (!target) throw new Error(`未找到实例：${instanceId}`);
+  const rc = mockStore.remoteControlByConfigKey[target.configDirKey] ?? {
+    enabled: false,
+    hostname: '',
+  };
+  return {
+    enabled: rc.enabled,
+    hostname: rc.hostname,
+    configPath: `${target.configPath}\\config.json`,
+    sharedWith: [...target.sharedWith],
+  };
+}
+
+export async function updateInstanceRemoteControl(
+  request: UpdateRemoteControlRequest,
+): Promise<RemoteControlSettings> {
+  if (isTauriRuntime()) {
+    return invoke<RemoteControlSettings>('update_instance_remote_control', { request });
+  }
+  const target = mockStore.environments.find((e) => e.key === `inst:${request.instanceId}`);
+  if (!target) throw new Error(`未找到实例：${request.instanceId}`);
+  const prev = mockStore.remoteControlByConfigKey[target.configDirKey] ?? {
+    enabled: false,
+    hostname: '',
+  };
+  const next = {
+    enabled: request.enabled,
+    hostname: request.hostname.trim() || prev.hostname,
+  };
+  mockStore.remoteControlByConfigKey[target.configDirKey] = next;
+  return {
+    enabled: next.enabled,
+    hostname: next.hostname,
+    configPath: `${target.configPath}\\config.json`,
+    sharedWith: [...target.sharedWith],
+  };
 }
 
 export async function ingestAssetToLibrary(assetId: string): Promise<AssetsMatrix> {

@@ -474,6 +474,7 @@ export function App() {
             isolateUserProfile: config.defaultIsolateUserProfile ?? true,
           }}
           onSaveProfile={handleSaveProfile}
+          onRemoteControlSaved={(msg) => pushToast(msg, 'info')}
           onDeleteProfile={handleDeleteProfile}
           onAdopt={handleAdopt}
           onLaunch={handleLaunch}

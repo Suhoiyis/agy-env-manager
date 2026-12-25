@@ -5,6 +5,7 @@ import {
   getAssetsMatrix,
   getBootstrapState,
   getConversationDetail,
+  getInstanceRemoteControl,
   ingestAssetToLibrary,
   listConversations,
   resetMockStoreForTests,
@@ -12,6 +13,7 @@ import {
   syncInstanceEnv,
   syncTargetAssets,
   toggleAssetEnv,
+  updateInstanceRemoteControl,
   updateSettings,
 } from './bridge';
 
@@ -121,6 +123,25 @@ describe('IPC bridge (preview fallback)', () => {
     expect(updated.defaultIsolateConfig).toBe(true);
     expect(updated.defaultIsolateConversations).toBe(false);
     expect(updated.defaultIsolateUserProfile).toBe(false);
+  });
+
+  it('reads and updates per-instance remote control settings with shared config sync', async () => {
+    const initial = await getInstanceRemoteControl('a1b2c3d4');
+    expect(initial.enabled).toBe(false);
+    expect(initial.hostname).toBe('genshin-impact-roving-ember');
+    expect(initial.sharedWith).toContain('WSL-Ubuntu');
+
+    const updated = await updateInstanceRemoteControl({
+      instanceId: 'a1b2c3d4',
+      enabled: true,
+      hostname: 'WSL-Arch-Main',
+    });
+    expect(updated.enabled).toBe(true);
+    expect(updated.hostname).toBe('WSL-Arch-Main');
+
+    const peer = await getInstanceRemoteControl('e5f6g7h8');
+    expect(peer.enabled).toBe(true);
+    expect(peer.hostname).toBe('WSL-Arch-Main');
   });
 
   it('syncs a locked instance that drifted from its preferred distro', async () => {

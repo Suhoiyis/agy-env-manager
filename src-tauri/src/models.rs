@@ -259,6 +259,23 @@ pub struct SyncTargetAssetsRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RemoteControlSettings {
+    pub enabled: bool,
+    pub hostname: String,
+    pub config_path: String,
+    pub shared_with: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateRemoteControlRequest {
+    pub instance_id: String,
+    pub enabled: bool,
+    pub hostname: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ConversationSummary {
     pub id: String,
     pub env_key: String,

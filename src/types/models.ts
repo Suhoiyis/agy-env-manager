@@ -182,6 +182,19 @@ export interface SyncTargetAssetsRequest {
   kindFilter?: AssetKind;
 }
 
+export interface RemoteControlSettings {
+  enabled: boolean;
+  hostname: string;
+  configPath: string;
+  sharedWith: string[];
+}
+
+export interface UpdateRemoteControlRequest {
+  instanceId: string;
+  enabled: boolean;
+  hostname: string;
+}
+
 export interface BundleResult {
   path: string;
   instanceCount: number;

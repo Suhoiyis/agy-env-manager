@@ -1690,7 +1690,9 @@ body.side-drag * {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 0;
+  padding: 3px 0;
+  min-height: 36px;
+  flex-shrink: 0;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -1774,6 +1776,7 @@ body.side-drag * {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+  flex-shrink: 0;
   padding: 8px 12px;
   border-radius: 8px;
   background: var(--card);
@@ -1825,6 +1828,7 @@ body.side-drag * {
 }
 
 .notice-bar.info {
+  flex-shrink: 0;
   background: color-mix(in srgb, var(--accent) 8%, var(--card));
   color: var(--fg);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);

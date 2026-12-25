@@ -14,9 +14,14 @@ import type {
   EnvPolicy,
   InstanceProfile,
   InstancesSnapshot,
+  RemoteControlSettings,
   RunningInstance,
 } from '../types/models';
-import { pickDirectory } from '../api/bridge';
+import {
+  getInstanceRemoteControl,
+  pickDirectory,
+  updateInstanceRemoteControl,
+} from '../api/bridge';
 import { EnvBadge } from '../components/EnvBadge';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { InstanceModal, type DefaultIsolationPrefs } from '../components/InstanceModal';
@@ -27,6 +32,7 @@ interface InstancesViewProps {
   profilesRoot: string;
   defaultIsolation: DefaultIsolationPrefs;
   onSaveProfile: (profile: InstanceProfile) => Promise<void>;
+  onRemoteControlSaved?: (message: string) => void;
   onDeleteProfile: (instanceId: string, deleteData: boolean) => Promise<void>;
   onAdopt: (running: RunningInstance) => Promise<void>;
   onLaunch: (instanceId: string) => Promise<void>;
@@ -39,12 +45,14 @@ function InlineInstanceEditor({
   wslDistros,
   profilesRoot,
   onSave,
+  onRemoteControlSaved,
   onRequestDelete,
 }: {
   profile: InstanceProfile;
   wslDistros: string[];
   profilesRoot: string;
   onSave: (p: InstanceProfile) => Promise<void>;
+  onRemoteControlSaved?: (message: string) => void;
   onRequestDelete: () => void;
 }) {
   const [name, setName] = useState(profile.name);
@@ -59,6 +67,11 @@ function InlineInstanceEditor({
   const [homeDir, setHomeDir] = useState(profile.homeDir || `${profile.userDataDir}\\Home`);
   const [wslHomeDir, setWslHomeDir] = useState(profile.wslHomeDir || '');
   const [isolateUserProfile, setIsolateUserProfile] = useState(profile.isolateUserProfile);
+  const [rcMeta, setRcMeta] = useState<RemoteControlSettings | null>(null);
+  const [rcEnabled, setRcEnabled] = useState(false);
+  const [rcHostname, setRcHostname] = useState('');
+  const [rcLoading, setRcLoading] = useState(true);
+  const [rcError, setRcError] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -74,8 +87,34 @@ function InlineInstanceEditor({
     setIsolateUserProfile(profile.isolateUserProfile);
   }, [profile]);
 
+  useEffect(() => {
+    let active = true;
+    setRcLoading(true);
+    setRcError('');
+    getInstanceRemoteControl(profile.id)
+      .then((res) => {
+        if (!active) return;
+        setRcMeta(res);
+        setRcEnabled(res.enabled);
+        setRcHostname(res.hostname);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setRcError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (active) setRcLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [profile.id]);
+
   const isWsl = preferredDistro.trim().length > 0;
   const needsIsolatedDir = isolateHome && (isolateConfig || isolateConversations);
+  const rcDirty =
+    rcMeta !== null &&
+    (rcEnabled !== rcMeta.enabled || rcHostname.trim() !== rcMeta.hostname.trim());
   const distroOptions = [...wslDistros];
   if (preferredDistro && !distroOptions.includes(preferredDistro)) {
     distroOptions.push(preferredDistro);
@@ -100,6 +139,23 @@ function InlineInstanceEditor({
             ? isolateUserProfile
             : false,
       });
+      if (rcDirty) {
+        const updatedRc = await updateInstanceRemoteControl({
+          instanceId: profile.id,
+          enabled: rcEnabled,
+          hostname: rcHostname.trim(),
+        });
+        setRcMeta(updatedRc);
+        setRcEnabled(updatedRc.enabled);
+        setRcHostname(updatedRc.hostname);
+        onRemoteControlSaved?.(
+          updatedRc.enabled
+            ? `已开启远程控制（${updatedRc.hostname || profile.name}），重启对应实例后生效`
+            : '已关闭该实例远程控制被控端，重启对应实例后生效',
+        );
+      }
+    } catch (err) {
+      setRcError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -238,6 +294,49 @@ function InlineInstanceEditor({
             </div>
           )}
         </div>
+
+        <span className="exp-label">远程控制</span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {rcLoading ? (
+            <span className="hint-line">正在读取该实例的 config.json…</span>
+          ) : (
+            <>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={rcEnabled}
+                  onChange={(e) => setRcEnabled(e.target.checked)}
+                />
+                <span>允许作为远程控制被控端（remoteControlEnabled）</span>
+              </label>
+              <div className="inline-path">
+                <input
+                  className="field-input mono"
+                  value={rcHostname}
+                  onChange={(e) => setRcHostname(e.target.value)}
+                  placeholder="远端显示设备名（如 Win-主力 / WSL-Arch）"
+                />
+                <button
+                  type="button"
+                  className="pill-btn sm"
+                  onClick={() => setRcHostname(name.trim() || profile.name)}
+                  title="将实例名称填入设备名"
+                >
+                  同实例名
+                </button>
+              </div>
+              {rcMeta && rcMeta.sharedWith.length > 0 && (
+                <span className="hint-line">
+                  与 {rcMeta.sharedWith.join('、')} 共享同一份 config.json，修改会同步生效。
+                </span>
+              )}
+              <span className="hint-line">
+                保存后重启对应 Antigravity 实例生效；设备名用于在手机/网页端与多实例间一眼区分。
+              </span>
+            </>
+          )}
+          {rcError && <span className="warn-line">{rcError}</span>}
+        </div>
       </div>
 
       <div className="exp-foot">
@@ -257,6 +356,7 @@ export function InstancesView({
   profilesRoot,
   defaultIsolation,
   onSaveProfile,
+  onRemoteControlSaved,
   onDeleteProfile,
   onAdopt,
   onLaunch,
@@ -499,6 +599,7 @@ export function InstancesView({
                       wslDistros={snapshot.wslDistros}
                       profilesRoot={profilesRoot}
                       onSave={handleInlineSave}
+                      onRemoteControlSaved={onRemoteControlSaved}
                       onRequestDelete={() => setDeleting(profile)}
                     />
                   </div>

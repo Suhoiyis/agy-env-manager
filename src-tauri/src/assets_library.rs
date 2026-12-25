@@ -9,7 +9,8 @@ use crate::instances::{resolve_windows_isolation_home, resolve_wsl_isolation_roo
 use crate::models::{
     AppConfig, AssetCellState, AssetKind, AssetMatrixRow, AssetOrigin, AssetsMatrix,
     BatchToggleAssetsRequest, EnvBinding, EnvPolicy, EnvTarget, InstanceProfile, LibraryItem,
-    LibraryManifest, MountMode, SyncTargetAssetsRequest, ToggleAssetRequest,
+    LibraryManifest, MountMode, RemoteControlSettings, SyncTargetAssetsRequest, ToggleAssetRequest,
+    UpdateRemoteControlRequest,
 };
 use crate::wsl::{
     acquire_wsl_lease, list_wsl_distros, normalize_linux_path, normalize_win_path,
@@ -1190,6 +1191,120 @@ pub fn ingest_asset_to_library(
     Ok(build_assets_matrix(config, manifest, running_map))
 }
 
+/// Updates only `userSettings.remoteControlEnabled` and (when non-empty)
+/// `userSettings.remoteControlHostname` in target config.json, preserving all unrelated keys.
+pub fn read_remote_control_from_config(config_json_path: &Path) -> (bool, String) {
+    let raw = match fs::read_to_string(config_json_path) {
+        Ok(r) => r,
+        Err(_) => return (false, String::new()),
+    };
+    let val: Value = match serde_json::from_str(raw.trim_start_matches('\u{feff}')) {
+        Ok(v) => v,
+        Err(_) => return (false, String::new()),
+    };
+    let us = val.get("userSettings");
+    let enabled = us
+        .and_then(|u| u.get("remoteControlEnabled"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let hostname = us
+        .and_then(|u| u.get("remoteControlHostname"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    (enabled, hostname)
+}
+
+pub fn update_remote_control_in_config(
+    config_json_path: &Path,
+    enabled: bool,
+    hostname: &str,
+) -> Result<(), String> {
+    let mut root: Value = if config_json_path.exists() {
+        let raw = fs::read_to_string(config_json_path)
+            .map_err(|e| format!("读取 config.json 失败：{e}"))?;
+        serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+            .unwrap_or_else(|_| Value::Object(Map::new()))
+    } else {
+        Value::Object(Map::new())
+    };
+
+    if !root.is_object() {
+        root = Value::Object(Map::new());
+    }
+    let root_obj = root.as_object_mut().unwrap();
+    let us_val = root_obj
+        .entry("userSettings".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !us_val.is_object() {
+        *us_val = Value::Object(Map::new());
+    }
+    let us_obj = us_val.as_object_mut().unwrap();
+    us_obj.insert("remoteControlEnabled".to_string(), Value::Bool(enabled));
+    let trimmed_host = hostname.trim();
+    if !trimmed_host.is_empty() {
+        us_obj.insert(
+            "remoteControlHostname".to_string(),
+            Value::String(trimmed_host.to_string()),
+        );
+    }
+
+    write_json_atomic(config_json_path, &root)
+}
+
+pub fn get_instance_remote_control(
+    config: &AppConfig,
+    running_map: &HashMap<String, String>,
+    instance_id: &str,
+) -> Result<RemoteControlSettings, String> {
+    let targets = discover_targets(config, running_map);
+    let key = format!("inst:{instance_id}");
+    let env = targets
+        .into_iter()
+        .find(|t| t.key == key)
+        .ok_or_else(|| format!("未找到实例：{instance_id}"))?;
+    let _lease = if env.kind == "wsl" {
+        Some(acquire_wsl_lease(&env.distro))
+    } else {
+        None
+    };
+    let cfg_json = env_gemini_config_dir(&env).join("config.json");
+    let (enabled, hostname) = read_remote_control_from_config(&cfg_json);
+    Ok(RemoteControlSettings {
+        enabled,
+        hostname,
+        config_path: cfg_json.to_string_lossy().to_string(),
+        shared_with: env.shared_with,
+    })
+}
+
+pub fn update_instance_remote_control(
+    config: &AppConfig,
+    running_map: &HashMap<String, String>,
+    req: &UpdateRemoteControlRequest,
+) -> Result<RemoteControlSettings, String> {
+    let targets = discover_targets(config, running_map);
+    let key = format!("inst:{}", req.instance_id);
+    let env = targets
+        .into_iter()
+        .find(|t| t.key == key)
+        .ok_or_else(|| format!("未找到实例：{}", req.instance_id))?;
+    let _lease = if env.kind == "wsl" {
+        Some(acquire_wsl_lease(&env.distro))
+    } else {
+        None
+    };
+    let cfg_json = env_gemini_config_dir(&env).join("config.json");
+    update_remote_control_in_config(&cfg_json, req.enabled, &req.hostname)?;
+    let (enabled, hostname) = read_remote_control_from_config(&cfg_json);
+    Ok(RemoteControlSettings {
+        enabled,
+        hostname,
+        config_path: cfg_json.to_string_lossy().to_string(),
+        shared_with: env.shared_with,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1254,6 +1369,36 @@ mod tests {
         assert!(!synced.contains("userScope"));
         assert!(!synced.contains("bootstrapped"));
         assert_eq!(synced.len(), 2);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn updates_remote_control_settings_preserving_unrelated_keys() {
+        let tmp = std::env::temp_dir().join(format!("agy-rc-cfg-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let cfg_path = tmp.join("config.json");
+        fs::write(
+            &cfg_path,
+            r#"{"plugins":{"github":{"enabled":true}},"sidecars":{"x":1},"userSettings":{"enableTerminalSandbox":true,"remoteControlEnabled":true,"remoteControlHostname":"old-name"}}"#,
+        )
+        .unwrap();
+
+        update_remote_control_in_config(&cfg_path, false, "WSL-Arch").unwrap();
+        let (enabled, hostname) = read_remote_control_from_config(&cfg_path);
+        assert!(!enabled);
+        assert_eq!(hostname, "WSL-Arch");
+
+        let raw = fs::read_to_string(&cfg_path).unwrap();
+        let val: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(val["plugins"]["github"]["enabled"], true);
+        assert_eq!(val["sidecars"]["x"], 1);
+        assert_eq!(val["userSettings"]["enableTerminalSandbox"], true);
+
+        // Blank hostname preserves existing value
+        update_remote_control_in_config(&cfg_path, true, "   ").unwrap();
+        let (enabled2, hostname2) = read_remote_control_from_config(&cfg_path);
+        assert!(enabled2);
+        assert_eq!(hostname2, "WSL-Arch");
         let _ = fs::remove_dir_all(&tmp);
     }
 }

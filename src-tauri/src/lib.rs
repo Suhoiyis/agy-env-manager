@@ -27,8 +27,8 @@ use crate::instances::{
 use crate::models::{
     AppConfig, AppSettingsPatch, AssetKind, AssetOrigin, AssetsMatrix, BatchToggleAssetsRequest,
     BootstrapState, BundleResult, ConversationDetail, ConversationSummary, EnvPolicy,
-    InstanceProfile, InstancesSnapshot, LibraryManifest, RunningInstance, SyncTargetAssetsRequest,
-    ToggleAssetRequest,
+    InstanceProfile, InstancesSnapshot, LibraryManifest, RemoteControlSettings, RunningInstance,
+    SyncTargetAssetsRequest, ToggleAssetRequest, UpdateRemoteControlRequest,
 };
 use crate::wsl::normalize_win_path;
 
@@ -431,6 +431,36 @@ async fn sync_target_assets(
 }
 
 #[tauri::command]
+async fn get_instance_remote_control(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<RemoteControlSettings, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
+    run_blocking(move || {
+        let cfg_clone = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
+        assets_library::get_instance_remote_control(&cfg_clone, &running_clone, &instance_id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn update_instance_remote_control(
+    state: State<'_, AppState>,
+    request: UpdateRemoteControlRequest,
+) -> Result<RemoteControlSettings, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
+    run_blocking(move || {
+        let cfg_clone = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
+        assets_library::update_instance_remote_control(&cfg_clone, &running_clone, &request)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn ingest_asset_to_library(
     state: State<'_, AppState>,
     asset_id: String,
@@ -673,6 +703,8 @@ pub fn run() {
             toggle_asset_env,
             batch_toggle_assets,
             sync_target_assets,
+            get_instance_remote_control,
+            update_instance_remote_control,
             ingest_asset_to_library,
             list_conversations,
             get_conversation_detail,

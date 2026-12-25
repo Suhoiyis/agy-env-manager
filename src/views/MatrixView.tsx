@@ -1,10 +1,23 @@
-import { useMemo, useState } from 'react';
-import { ChevronRight, Puzzle, Search, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ChevronRight,
+  CopyCheck,
+  FolderOpen,
+  Layers,
+  Power,
+  PowerOff,
+  Puzzle,
+  Search,
+  Sparkles,
+} from 'lucide-react';
 import type {
   AssetKind,
   AssetOrigin,
   AssetsMatrix,
+  BatchToggleAssetsRequest,
+  EnvTarget,
   MountMode,
+  SyncTargetAssetsRequest,
   ToggleAssetRequest,
 } from '../types/models';
 import { EnvBadge } from '../components/EnvBadge';
@@ -14,7 +27,10 @@ interface MatrixViewProps {
   matrix: AssetsMatrix;
   defaultWslMountMode: MountMode;
   onToggle: (request: ToggleAssetRequest) => Promise<void>;
+  onBatchToggle: (request: BatchToggleAssetsRequest) => Promise<void>;
+  onSyncTarget: (request: SyncTargetAssetsRequest) => Promise<void>;
   onIngest: (assetId: string) => Promise<void>;
+  onOpenFolder: (path: string) => Promise<void>;
 }
 
 const ORIGIN_LABEL: Record<AssetOrigin, string> = {
@@ -23,16 +39,75 @@ const ORIGIN_LABEL: Record<AssetOrigin, string> = {
   'auto-sync': '自动同步',
 };
 
+function targetEnvHint(env: EnvTarget): string {
+  if (env.kind === 'windows') return env.isolated ? 'Win·隔' : 'Win';
+  if (env.kind === 'isolated-home') return 'Win·隔';
+  return env.isolated ? `${env.distro}·隔` : env.distro;
+}
+
 export function MatrixView({
   matrix,
   defaultWslMountMode,
   onToggle,
+  onBatchToggle,
+  onSyncTarget,
   onIngest,
+  onOpenFolder,
 }: MatrixViewProps) {
   const [kindFilter, setKindFilter] = useState<'all' | AssetKind>('all');
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [activeTargetKey, setActiveTargetKey] = useState<string>('compare');
+  const [batchTargetKey, setBatchTargetKey] = useState<string>('');
+  const [syncSourceKey, setSyncSourceKey] = useState<string>('');
+  const [busyKeys, setBusyKeys] = useState<Record<string, boolean>>({});
+  const [batchBusy, setBatchBusy] = useState(false);
   const [stuck, setStuck] = useState(false);
+
+  const instanceTargets = useMemo(
+    () => matrix.environments.filter((e) => e.targetType === 'instance'),
+    [matrix.environments],
+  );
+  const fallbackTargets = useMemo(
+    () => matrix.environments.filter((e) => e.targetType !== 'instance'),
+    [matrix.environments],
+  );
+
+  // Keep active/batch/sync target keys valid whenever the target list changes.
+  useEffect(() => {
+    if (
+      activeTargetKey !== 'compare' &&
+      !matrix.environments.some((e) => e.key === activeTargetKey)
+    ) {
+      setActiveTargetKey('compare');
+    }
+    if (!batchTargetKey || !matrix.environments.some((e) => e.key === batchTargetKey)) {
+      setBatchTargetKey(matrix.environments[0]?.key ?? '');
+    }
+  }, [matrix.environments, activeTargetKey, batchTargetKey]);
+
+  const activeTarget = useMemo(
+    () => matrix.environments.find((e) => e.key === activeTargetKey) ?? null,
+    [matrix.environments, activeTargetKey],
+  );
+
+  const syncCandidates = useMemo(
+    () =>
+      activeTarget
+        ? matrix.environments.filter(
+            (e) => e.key !== activeTarget.key && e.configDirKey !== activeTarget.configDirKey,
+          )
+        : [],
+    [matrix.environments, activeTarget],
+  );
+
+  useEffect(() => {
+    if (syncCandidates.length === 0) {
+      setSyncSourceKey('');
+    } else if (!syncCandidates.some((c) => c.key === syncSourceKey)) {
+      setSyncSourceKey(syncCandidates[0].key);
+    }
+  }, [syncCandidates, syncSourceKey]);
 
   const counts = useMemo(() => {
     let skills = 0;
@@ -52,6 +127,69 @@ export function MatrixView({
       return row.name.toLowerCase().includes(q) || row.origin.toLowerCase().includes(q);
     });
   }, [matrix.rows, kindFilter, query]);
+
+  const scopeLabel =
+    kindFilter === 'skill' ? 'Skills' : kindFilter === 'plugin' ? '插件' : '全部';
+
+  async function runCellToggle(req: ToggleAssetRequest) {
+    const key = `${req.assetId}::${req.envKey}`;
+    setBusyKeys((prev) => ({ ...prev, [key]: true }));
+    try {
+      await onToggle(req);
+    } finally {
+      setBusyKeys((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  }
+
+  async function runBatchForTarget(targetKey: string, enabled: boolean) {
+    if (!targetKey || filteredRows.length === 0) return;
+    setBatchBusy(true);
+    try {
+      await onBatchToggle({
+        envKey: targetKey,
+        assetIds: filteredRows.map((r) => r.id),
+        enabled,
+      });
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  async function runRowToggleAll(assetId: string, enabled: boolean) {
+    setBatchBusy(true);
+    try {
+      const seenCfg = new Set<string>();
+      for (const env of matrix.environments) {
+        if (seenCfg.has(env.configDirKey)) continue;
+        seenCfg.add(env.configDirKey);
+        await onToggle({
+          assetId,
+          envKey: env.key,
+          enabled,
+        });
+      }
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  async function runSyncFromSource() {
+    if (!activeTarget || !syncSourceKey) return;
+    setBatchBusy(true);
+    try {
+      await onSyncTarget({
+        sourceEnvKey: syncSourceKey,
+        targetEnvKey: activeTarget.key,
+        kindFilter: kindFilter === 'all' ? undefined : kindFilter,
+      });
+    } finally {
+      setBatchBusy(false);
+    }
+  }
 
   return (
     <main className="view" onScroll={(e) => setStuck(e.currentTarget.scrollTop > 4)}>
@@ -81,11 +219,177 @@ export function MatrixView({
         </div>
       </div>
 
+      {/* Instance-first target switcher */}
+      <div className="target-strip" role="tablist" aria-label="目标实例或环境">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTargetKey === 'compare'}
+          className={`target-pill ${activeTargetKey === 'compare' ? 'on' : ''}`}
+          onClick={() => setActiveTargetKey('compare')}
+        >
+          <Layers size={13} />
+          <span>对比矩阵</span>
+        </button>
+
+        {instanceTargets.map((env) => (
+          <button
+            key={env.key}
+            type="button"
+            role="tab"
+            aria-selected={activeTargetKey === env.key}
+            className={`target-pill ${activeTargetKey === env.key ? 'on' : ''}`}
+            onClick={() => setActiveTargetKey(env.key)}
+            title={env.configPath}
+          >
+            <span className={`target-dot ${env.running ? 'live' : ''}`} />
+            <span>{env.label}</span>
+            <span className="target-env-tag">{targetEnvHint(env)}</span>
+          </button>
+        ))}
+
+        {fallbackTargets.length > 0 && (
+          <>
+            <span className="target-divider" aria-hidden="true" />
+            {fallbackTargets.map((env) => (
+              <button
+                key={env.key}
+                type="button"
+                role="tab"
+                aria-selected={activeTargetKey === env.key}
+                className={`target-pill muted ${activeTargetKey === env.key ? 'on' : ''}`}
+                onClick={() => setActiveTargetKey(env.key)}
+                title={env.configPath}
+              >
+                <span>{env.label}</span>
+              </button>
+            ))}
+          </>
+        )}
+      </div>
+
+      {/* Action / batch bar */}
+      {activeTarget ? (
+        <div className="target-action-bar">
+          <div className="target-action-meta">
+            <EnvBadge
+              distro={activeTarget.kind === 'wsl' ? activeTarget.distro : ''}
+              isolated={activeTarget.isolated}
+            />
+            <span className="mono hint-line target-path" title={activeTarget.configPath}>
+              {activeTarget.configPath}
+            </span>
+          </div>
+          <div className="target-action-controls">
+            {syncCandidates.length > 0 && (
+              <div className="sync-group">
+                <select
+                  className="field-select compact-select"
+                  value={syncSourceKey}
+                  onChange={(e) => setSyncSourceKey(e.target.value)}
+                  disabled={batchBusy}
+                  aria-label="选择同步源实例"
+                >
+                  {syncCandidates.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      从 {c.label} 同步
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="pill-btn sm"
+                  disabled={batchBusy || !syncSourceKey}
+                  onClick={() => void runSyncFromSource()}
+                  title={`将当前筛选的 ${scopeLabel} 开关状态同步为此源目标`}
+                >
+                  <CopyCheck size={13} /> 同步
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="pill-btn sm"
+              disabled={batchBusy || filteredRows.length === 0}
+              onClick={() => void runBatchForTarget(activeTarget.key, true)}
+            >
+              <Power size={13} /> 全启 {scopeLabel} ({filteredRows.length})
+            </button>
+            <button
+              type="button"
+              className="pill-btn sm"
+              disabled={batchBusy || filteredRows.length === 0}
+              onClick={() => void runBatchForTarget(activeTarget.key, false)}
+            >
+              <PowerOff size={13} /> 全停 {scopeLabel} ({filteredRows.length})
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void onOpenFolder(activeTarget.configPath)}
+              title="打开该实例配置目录"
+              aria-label="打开配置目录"
+            >
+              <FolderOpen size={14} />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="target-action-bar">
+          <div className="target-action-meta">
+            <span className="note" style={{ fontSize: 12, color: 'var(--muted)' }}>
+              默认 WSL Skill 挂载：{defaultWslMountMode === 'symlink' ? '软链' : '实体复制'}
+            </span>
+          </div>
+          {matrix.environments.length > 0 && (
+            <div className="target-action-controls">
+              <select
+                className="field-select compact-select"
+                value={batchTargetKey}
+                onChange={(e) => setBatchTargetKey(e.target.value)}
+                disabled={batchBusy}
+                aria-label="选择批量操作目标"
+              >
+                {matrix.environments.map((env) => (
+                  <option key={env.key} value={env.key}>
+                    {env.label} ({targetEnvHint(env)})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="pill-btn sm"
+                disabled={batchBusy || filteredRows.length === 0 || !batchTargetKey}
+                onClick={() => void runBatchForTarget(batchTargetKey, true)}
+              >
+                <Power size={13} /> 全启 ({filteredRows.length})
+              </button>
+              <button
+                type="button"
+                className="pill-btn sm"
+                disabled={batchBusy || filteredRows.length === 0 || !batchTargetKey}
+                onClick={() => void runBatchForTarget(batchTargetKey, false)}
+              >
+                <PowerOff size={13} /> 全停 ({filteredRows.length})
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTarget && activeTarget.sharedWith.length > 0 && (
+        <div className="notice-bar info">
+          <i className="dot" />
+          <span>
+            当前与 {activeTarget.sharedWith.join('、')} 共享同一份物理配置；变更会联动生效。如需独立配置，请在「实例与环境」为对应实例开启多开隔离。
+          </span>
+        </div>
+      )}
+
       <div className="section-head">
-        <h2>非侵入式资产总库</h2>
-        <span className="note">
-          默认 WSL Skill 挂载：{defaultWslMountMode === 'symlink' ? '软链' : '实体复制'}
-        </span>
+        <h2>{activeTarget ? `${activeTarget.label} · 插件与 Skills` : '非侵入式资产总库'}</h2>
+        <span className="note">{filteredRows.length}</span>
       </div>
 
       <div className="list">
@@ -94,6 +398,16 @@ export function MatrixView({
         ) : (
           filteredRows.map((row) => {
             const isOpen = expandedId === row.id;
+            const singleCell = activeTarget ? row.cells[activeTarget.key] : undefined;
+            const singleEnabled = Boolean(singleCell?.enabled);
+            const singleMode: MountMode = singleCell?.mountMode ?? defaultWslMountMode;
+            const singleBusy = activeTarget
+              ? Boolean(busyKeys[`${row.id}::${activeTarget.key}`]) || batchBusy
+              : false;
+            const singleIsWslSkill = Boolean(
+              activeTarget && row.kind === 'skill' && activeTarget.kind === 'wsl',
+            );
+
             return (
               <div className="list-item" key={row.id}>
                 <div
@@ -113,10 +427,17 @@ export function MatrixView({
                       <span className={`origin-chip ${row.origin}`}>
                         {ORIGIN_LABEL[row.origin]}
                       </span>
+                      {row.name === 'agy-powertools' && (
+                        <span className="origin-chip library">Win / WSL</span>
+                      )}
                     </div>
                     <div className="row-sub">
                       <span className="row-sub-path mono" title={row.sourcePath}>
-                        {row.sourcePath}
+                        {activeTarget && singleCell?.isSymlink
+                          ? `软链 → ${singleCell.symlinkTarget}`
+                          : activeTarget && singleCell?.disabledStaged
+                            ? '已无损暂存 (.skills-disabled)'
+                            : row.sourcePath}
                       </span>
                       {row.origin === 'external' && (
                         <button
@@ -134,125 +455,198 @@ export function MatrixView({
                     </div>
                   </div>
 
-                  <div className="env-toggles" onClick={(e) => e.stopPropagation()}>
-                    {matrix.environments.map((env) => {
-                      const cell = row.cells[env.key];
-                      const enabled = Boolean(cell?.enabled);
-                      const blocked = Boolean(cell?.blockedReason);
-                      const mode = cell?.mountMode ?? defaultWslMountMode;
-                      const showMode = enabled && row.kind === 'skill' && env.kind === 'wsl';
-
-                      return (
-                        <button
-                          key={env.key}
-                          type="button"
-                          disabled={blocked}
-                          className={`env-toggle-chip ${enabled ? 'on' : ''} ${blocked ? 'blocked' : ''}`}
-                          title={
-                            cell?.blockedReason ??
-                            `${row.name} · ${env.label}：点击${enabled ? '无损停用' : '启用'}`
-                          }
-                          onClick={() =>
-                            void onToggle({
+                  {activeTarget ? (
+                    <div className="env-toggles" onClick={(e) => e.stopPropagation()}>
+                      {singleIsWslSkill && (
+                        <SegmentedControl
+                          variant="compact"
+                          value={singleMode}
+                          onChange={(nextMode) =>
+                            void runCellToggle({
                               assetId: row.id,
-                              envKey: env.key,
-                              enabled: !enabled,
-                              mountMode: mode,
+                              envKey: activeTarget.key,
+                              enabled: singleEnabled,
+                              mountMode: nextMode,
                             })
                           }
-                        >
-                          <span className="dot" />
-                          <span>{env.label}</span>
-                          {showMode && (
-                            <span className="mode-tag">
-                              {mode === 'symlink' ? '链' : '复'}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
+                          options={[
+                            { value: 'symlink', label: '软链' },
+                            { value: 'copy', label: '复制' },
+                          ]}
+                        />
+                      )}
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={singleEnabled}
+                        disabled={singleBusy}
+                        className={`lib-switch ${singleEnabled ? 'on' : ''} ${singleBusy ? 'busy' : ''}`}
+                        onClick={() =>
+                          void runCellToggle({
+                            assetId: row.id,
+                            envKey: activeTarget.key,
+                            enabled: !singleEnabled,
+                            mountMode: singleMode,
+                          })
+                        }
+                      >
+                        <i />
+                      </button>
+                      <button
+                        type="button"
+                        className={`row-chev ${isOpen ? 'open' : ''}`}
+                        onClick={() => setExpandedId(isOpen ? null : row.id)}
+                        aria-label={isOpen ? '收起详情' : '展开详情'}
+                      >
+                        <ChevronRight size={15} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="env-toggles" onClick={(e) => e.stopPropagation()}>
+                      {matrix.environments.map((env) => {
+                        const cell = row.cells[env.key];
+                        const enabled = Boolean(cell?.enabled);
+                        const mode = cell?.mountMode ?? defaultWslMountMode;
+                        const showMode = enabled && row.kind === 'skill' && env.kind === 'wsl';
+                        const isBusy = Boolean(busyKeys[`${row.id}::${env.key}`]) || batchBusy;
 
-                    <button
-                      type="button"
-                      className={`row-chev ${isOpen ? 'open' : ''}`}
-                      onClick={() => setExpandedId(isOpen ? null : row.id)}
-                      aria-label={isOpen ? '收起详情' : '展开详情'}
-                    >
-                      <ChevronRight size={15} />
-                    </button>
-                  </div>
+                        return (
+                          <button
+                            key={env.key}
+                            type="button"
+                            disabled={isBusy}
+                            className={`env-toggle-chip ${enabled ? 'on' : ''} ${isBusy ? 'busy' : ''}`}
+                            title={`${row.name} · ${env.label} (${targetEnvHint(env)})：点击${enabled ? '无损停用' : '启用'}${env.sharedWith.length ? ` · 与 ${env.sharedWith.join(', ')} 共享` : ''}`}
+                            onClick={() =>
+                              void runCellToggle({
+                                assetId: row.id,
+                                envKey: env.key,
+                                enabled: !enabled,
+                                mountMode: mode,
+                              })
+                            }
+                          >
+                            <span className="dot" />
+                            <span>{env.label}</span>
+                            {showMode && (
+                              <span className="mode-tag">
+                                {mode === 'symlink' ? '链' : '复'}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        className={`row-chev ${isOpen ? 'open' : ''}`}
+                        onClick={() => setExpandedId(isOpen ? null : row.id)}
+                        aria-label={isOpen ? '收起详情' : '展开详情'}
+                      >
+                        <ChevronRight size={15} />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className={`exp-wrap ${isOpen ? 'open' : ''}`}>
                   <div className="exp-inner">
                     <div className="exp-body">
+                      <div className="row-bulk-head">
+                        <span className="hint-line">跨实例快速操作</span>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="text-btn accent"
+                            disabled={batchBusy}
+                            onClick={() => void runRowToggleAll(row.id, true)}
+                          >
+                            所有目标启用
+                          </button>
+                          <button
+                            type="button"
+                            className="text-btn"
+                            disabled={batchBusy}
+                            onClick={() => void runRowToggleAll(row.id, false)}
+                          >
+                            所有目标停用
+                          </button>
+                        </div>
+                      </div>
+
                       {matrix.environments.map((env) => {
                         const cell = row.cells[env.key];
                         const enabled = Boolean(cell?.enabled);
-                        const blocked = Boolean(cell?.blockedReason);
                         const mode: MountMode = cell?.mountMode ?? defaultWslMountMode;
                         const isWslSkill = row.kind === 'skill' && env.kind === 'wsl';
+                        const isBusy = Boolean(busyKeys[`${row.id}::${env.key}`]) || batchBusy;
 
                         return (
                           <div className="matrix-env-detail" key={env.key}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                              <span className="row-name" style={{ fontSize: 12.5 }}>{env.label}</span>
                               <EnvBadge
-                                distro={env.kind === 'windows' ? '' : env.distro || env.label}
-                                isolated={env.kind === 'isolated-home'}
+                                distro={env.kind === 'wsl' ? env.distro : ''}
+                                isolated={env.isolated}
                               />
-                              <span className="hint-line mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {blocked
-                                  ? cell?.blockedReason
-                                  : cell?.isSymlink
-                                    ? `→ ${cell.symlinkTarget}`
-                                    : cell?.disabledStaged
-                                      ? '已暂存 (.skills-disabled)'
-                                      : cell?.managedByExternal
-                                        ? '外部托管目录'
-                                        : enabled
-                                          ? '已启用'
-                                          : '未启用'}
+                              {env.sharedWith.length > 0 && (
+                                <span className="hint-line">
+                                  共享：{env.sharedWith.join('、')}
+                                </span>
+                              )}
+                              <span
+                                className="hint-line mono"
+                                style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                              >
+                                {cell?.isSymlink
+                                  ? `→ ${cell.symlinkTarget}`
+                                  : cell?.disabledStaged
+                                    ? '已暂存 (.skills-disabled)'
+                                    : cell?.managedByExternal
+                                      ? '外部托管目录'
+                                      : enabled
+                                        ? '已启用'
+                                        : '未启用'}
                               </span>
                             </div>
 
-                            {!blocked && (
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
-                                {isWslSkill && (
-                                  <SegmentedControl
-                                    variant="compact"
-                                    value={mode}
-                                    onChange={(nextMode) =>
-                                      void onToggle({
-                                        assetId: row.id,
-                                        envKey: env.key,
-                                        enabled,
-                                        mountMode: nextMode,
-                                      })
-                                    }
-                                    options={[
-                                      { value: 'symlink', label: '软链' },
-                                      { value: 'copy', label: '复制' },
-                                    ]}
-                                  />
-                                )}
-                                <button
-                                  type="button"
-                                  role="switch"
-                                  aria-checked={enabled}
-                                  className={`lib-switch ${enabled ? 'on' : ''}`}
-                                  onClick={() =>
-                                    void onToggle({
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                              {isWslSkill && (
+                                <SegmentedControl
+                                  variant="compact"
+                                  value={mode}
+                                  onChange={(nextMode) =>
+                                    void runCellToggle({
                                       assetId: row.id,
                                       envKey: env.key,
-                                      enabled: !enabled,
-                                      mountMode: mode,
+                                      enabled,
+                                      mountMode: nextMode,
                                     })
                                   }
-                                >
-                                  <i />
-                                </button>
-                              </div>
-                            )}
+                                  options={[
+                                    { value: 'symlink', label: '软链' },
+                                    { value: 'copy', label: '复制' },
+                                  ]}
+                                />
+                              )}
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={enabled}
+                                disabled={isBusy}
+                                className={`lib-switch ${enabled ? 'on' : ''} ${isBusy ? 'busy' : ''}`}
+                                onClick={() =>
+                                  void runCellToggle({
+                                    assetId: row.id,
+                                    envKey: env.key,
+                                    enabled: !enabled,
+                                    mountMode: mode,
+                                  })
+                                }
+                              >
+                                <i />
+                              </button>
+                            </div>
                           </div>
                         );
                       })}

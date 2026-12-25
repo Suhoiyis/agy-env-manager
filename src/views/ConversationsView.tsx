@@ -70,13 +70,19 @@ export function ConversationsView({
     return Array.from(map.values());
   }, [conversations]);
 
-  const envOptions = useMemo(
-    () => [
-      { value: 'all', label: '全部' },
-      ...environments.map((env) => ({ value: env.key, label: env.label })),
-    ],
-    [environments],
-  );
+  const envOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    map.set('all', '全部');
+    for (const env of environments) {
+      map.set(env.key, env.label);
+    }
+    for (const c of conversations) {
+      if (!map.has(c.envKey)) {
+        map.set(c.envKey, c.envLabel);
+      }
+    }
+    return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
+  }, [environments, conversations]);
 
   async function handleExport() {
     if (!selectedDetail) return;

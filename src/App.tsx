@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Monitor, Moon, RefreshCw, Sun } from 'lucide-react';
 import {
   adoptInstance,
+  batchToggleAssets,
   deleteInstance,
   exitManager,
   exportConfigBundle,
@@ -20,6 +21,7 @@ import {
   subscribeEnvSwitched,
   subscribeInstancesUpdated,
   syncInstanceEnv,
+  syncTargetAssets,
   toggleAssetEnv,
   updateSettings,
 } from './api/bridge';
@@ -27,11 +29,13 @@ import type {
   AppConfig,
   AppSettingsPatch,
   AssetsMatrix,
+  BatchToggleAssetsRequest,
   ConversationDetail,
   ConversationSummary,
   InstanceProfile,
   InstancesSnapshot,
   RunningInstance,
+  SyncTargetAssetsRequest,
   ToggleAssetRequest,
 } from './types/models';
 import { SpringSidebar, type NavTab } from './components/SpringSidebar';
@@ -226,19 +230,22 @@ export function App() {
     await runAction(async () => {
       const next = await deleteInstance(instanceId, deleteData);
       setSnapshot(next);
+      setMatrix(await getAssetsMatrix());
     }, deleteData ? '实例与数据目录已移除' : '已移除实例配置');
   }
 
   async function handleAdopt(running: RunningInstance) {
     await runAction(async () => {
       setSnapshot(await adoptInstance(running));
+      setMatrix(await getAssetsMatrix());
     }, '已纳管实例');
   }
 
   async function handleLaunch(instanceId: string) {
     await runAction(async () => {
       setSnapshot(await launchInstance(instanceId));
-    }, '已启动并注入 ANTIGRAVITY_USER_DATA_DIR');
+      setMatrix(await getAssetsMatrix());
+    }, '已启动并透传 ANTIGRAVITY_USER_DATA_DIR');
   }
 
   async function handleStop(instanceId: string) {
@@ -250,18 +257,40 @@ export function App() {
   async function handleSyncEnv(instanceId: string, action: 'adopt-live' | 'restart-locked') {
     await runAction(async () => {
       setSnapshot(await syncInstanceEnv(instanceId, action));
+      setMatrix(await getAssetsMatrix());
     }, action === 'adopt-live' ? '已同步为当前环境' : '已按锁定环境重启');
+  }
+
+  function applyMatrixResult(nextMatrix: AssetsMatrix) {
+    setMatrix(nextMatrix);
+    if (nextMatrix.warnings?.length) {
+      for (const w of nextMatrix.warnings) {
+        pushToast(w, 'warn');
+      }
+    }
   }
 
   async function handleToggleAsset(request: ToggleAssetRequest) {
     await runAction(async () => {
-      setMatrix(await toggleAssetEnv(request));
+      applyMatrixResult(await toggleAssetEnv(request));
     }, request.enabled ? '已启用' : '已无损停用');
+  }
+
+  async function handleBatchToggle(request: BatchToggleAssetsRequest) {
+    await runAction(async () => {
+      applyMatrixResult(await batchToggleAssets(request));
+    }, request.enabled ? `已批量启用 ${request.assetIds.length} 项` : `已批量停用 ${request.assetIds.length} 项`);
+  }
+
+  async function handleSyncTarget(request: SyncTargetAssetsRequest) {
+    await runAction(async () => {
+      applyMatrixResult(await syncTargetAssets(request));
+    }, '已同步目标配置');
   }
 
   async function handleIngestAsset(assetId: string) {
     await runAction(async () => {
-      setMatrix(await ingestAssetToLibrary(assetId));
+      applyMatrixResult(await ingestAssetToLibrary(assetId));
     }, '已复制收纳至独立总库');
   }
 
@@ -439,6 +468,11 @@ export function App() {
           key="instances"
           snapshot={snapshot}
           profilesRoot={config.profilesRoot}
+          defaultIsolation={{
+            isolateConfig: config.defaultIsolateConfig ?? true,
+            isolateConversations: config.defaultIsolateConversations ?? true,
+            isolateUserProfile: config.defaultIsolateUserProfile ?? true,
+          }}
           onSaveProfile={handleSaveProfile}
           onDeleteProfile={handleDeleteProfile}
           onAdopt={handleAdopt}
@@ -455,7 +489,10 @@ export function App() {
             matrix={matrix}
             defaultWslMountMode={config.defaultWslMountMode}
             onToggle={handleToggleAsset}
+            onBatchToggle={handleBatchToggle}
+            onSyncTarget={handleSyncTarget}
             onIngest={handleIngestAsset}
+            onOpenFolder={handleOpenFolder}
           />
         ) : (
           <main className="main-scroll">

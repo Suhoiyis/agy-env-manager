@@ -40,6 +40,15 @@ export function SettingsView({
     config.defaultWslMountMode,
   );
   const [pollIntervalSeconds, setPollIntervalSeconds] = useState(config.pollIntervalSeconds);
+  const [defaultIsolateConfig, setDefaultIsolateConfig] = useState(
+    config.defaultIsolateConfig ?? true,
+  );
+  const [defaultIsolateConversations, setDefaultIsolateConversations] = useState(
+    config.defaultIsolateConversations ?? true,
+  );
+  const [defaultIsolateUserProfile, setDefaultIsolateUserProfile] = useState(
+    config.defaultIsolateUserProfile ?? true,
+  );
   const [includeAssets, setIncludeAssets] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -49,6 +58,9 @@ export function SettingsView({
     setLibraryRoot(config.libraryRoot);
     setDefaultWslMountMode(config.defaultWslMountMode);
     setPollIntervalSeconds(config.pollIntervalSeconds);
+    setDefaultIsolateConfig(config.defaultIsolateConfig ?? true);
+    setDefaultIsolateConversations(config.defaultIsolateConversations ?? true);
+    setDefaultIsolateUserProfile(config.defaultIsolateUserProfile ?? true);
   }, [config]);
 
   const isDirty =
@@ -56,7 +68,10 @@ export function SettingsView({
     profilesRoot !== config.profilesRoot ||
     libraryRoot !== config.libraryRoot ||
     defaultWslMountMode !== config.defaultWslMountMode ||
-    Number(pollIntervalSeconds) !== config.pollIntervalSeconds;
+    Number(pollIntervalSeconds) !== config.pollIntervalSeconds ||
+    defaultIsolateConfig !== (config.defaultIsolateConfig ?? true) ||
+    defaultIsolateConversations !== (config.defaultIsolateConversations ?? true) ||
+    defaultIsolateUserProfile !== (config.defaultIsolateUserProfile ?? true);
 
   async function handleSave() {
     setSaving(true);
@@ -67,6 +82,9 @@ export function SettingsView({
         libraryRoot: libraryRoot.trim(),
         defaultWslMountMode,
         pollIntervalSeconds: Math.max(1, Number(pollIntervalSeconds) || 3),
+        defaultIsolateConfig,
+        defaultIsolateConversations,
+        defaultIsolateUserProfile,
       });
     } finally {
       setSaving(false);
@@ -79,6 +97,9 @@ export function SettingsView({
     setLibraryRoot(config.libraryRoot);
     setDefaultWslMountMode(config.defaultWslMountMode);
     setPollIntervalSeconds(config.pollIntervalSeconds);
+    setDefaultIsolateConfig(config.defaultIsolateConfig ?? true);
+    setDefaultIsolateConversations(config.defaultIsolateConversations ?? true);
+    setDefaultIsolateUserProfile(config.defaultIsolateUserProfile ?? true);
   }
 
   async function handleExport() {
@@ -269,6 +290,69 @@ export function SettingsView({
                 onChange={(e) => setPollIntervalSeconds(Number(e.target.value))}
               />
               <span className="hint-line">秒</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="section-head">
+        <h2>多开默认隔离项</h2>
+      </div>
+      <div className="list">
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">插件与 Skills 配置（.gemini/config）</div>
+              <div className="pref-sub">隔离插件列表、Skills 挂载与 config.json，各实例互不影响</div>
+            </div>
+            <div className="pref-ctl">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={defaultIsolateConfig}
+                className={`lib-switch ${defaultIsolateConfig ? 'on' : ''}`}
+                onClick={() => setDefaultIsolateConfig((v) => !v)}
+              >
+                <i />
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">会话记录与产物（.gemini/antigravity）</div>
+              <div className="pref-sub">隔离历史对话、brain 产物与插件数据；关闭则同环境多开共享会话</div>
+            </div>
+            <div className="pref-ctl">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={defaultIsolateConversations}
+                className={`lib-switch ${defaultIsolateConversations ? 'on' : ''}`}
+                onClick={() => setDefaultIsolateConversations((v) => !v)}
+              >
+                <i />
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">Windows 用户目录（USERPROFILE）</div>
+              <div className="pref-sub">仅本地 Windows 全隔离时生效，使 Electron 主进程目录一并隔离；关闭可保留终端 %USERPROFILE%</div>
+            </div>
+            <div className="pref-ctl">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={defaultIsolateUserProfile}
+                className={`lib-switch ${defaultIsolateUserProfile ? 'on' : ''}`}
+                onClick={() => setDefaultIsolateUserProfile((v) => !v)}
+              >
+                <i />
+              </button>
             </div>
           </div>
         </div>

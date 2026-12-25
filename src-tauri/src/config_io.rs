@@ -9,7 +9,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use crate::models::{
     AppConfig, BundleResult, ExportBundleData, InstanceProfile, LibraryManifest, MountMode,
 };
-use crate::wsl::normalize_win_path;
+use crate::wsl::{normalize_linux_path, normalize_win_path};
 
 pub fn app_data_root() -> PathBuf {
     let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -43,6 +43,9 @@ pub fn default_app_config() -> AppConfig {
         library_root: default_library_root(),
         default_wsl_mount_mode: MountMode::Symlink,
         poll_interval_seconds: 3,
+        default_isolate_config: true,
+        default_isolate_conversations: true,
+        default_isolate_user_profile: true,
         instances: Vec::new(),
     }
 }
@@ -119,17 +122,31 @@ pub fn validate_instance_conflicts(
     if cand_ud.is_empty() {
         return Err("User Data 目录不能为空".to_string());
     }
-    let cand_home = if candidate.isolate_home {
+    let is_wsl = !candidate.preferred_distro.trim().is_empty();
+    let needs_isolated_dir =
+        candidate.isolate_home && (candidate.isolate_config || candidate.isolate_conversations);
+    let cand_win_home = if needs_isolated_dir && !is_wsl {
         normalize_win_path(&candidate.home_dir)
     } else {
         String::new()
     };
+    let cand_wsl_home = if needs_isolated_dir && is_wsl && !candidate.wsl_home_dir.trim().is_empty() {
+        let normalized = normalize_linux_path(&candidate.wsl_home_dir);
+        if !normalized.starts_with('/') || normalized == "/" || normalized == "/root" {
+            return Err("WSL 隔离目录必须是合法的 Linux 绝对路径，且不能为 / 或 /root".to_string());
+        }
+        normalized
+    } else {
+        String::new()
+    };
 
-    if candidate.isolate_home && cand_home.is_empty() {
-        return Err("已开启独立 HOME，请填写隔离 Home 目录".to_string());
-    }
-    if candidate.isolate_home && !system_home.is_empty() && cand_home == normalize_win_path(system_home) {
-        return Err("隔离 Home 目录不能设置为系统默认用户目录".to_string());
+    if needs_isolated_dir && !is_wsl {
+        if cand_win_home.is_empty() {
+            return Err("已开启独立 HOME，请填写 Windows 隔离 Home 目录".to_string());
+        }
+        if !system_home.is_empty() && cand_win_home == normalize_win_path(system_home) {
+            return Err("隔离 Home 目录不能设置为系统默认用户目录".to_string());
+        }
     }
 
     for existing in instances {
@@ -141,11 +158,27 @@ pub fn validate_instance_conflicts(
         if normalize_win_path(&existing.user_data_dir) == cand_ud {
             return Err(format!("User Data 目录与现有实例 \"{}\" 冲突", existing.name));
         }
-        if !cand_home.is_empty()
-            && existing.isolate_home
-            && normalize_win_path(&existing.home_dir) == cand_home
+        let existing_needs_dir =
+            existing.isolate_home && (existing.isolate_config || existing.isolate_conversations);
+        if !cand_win_home.is_empty()
+            && existing_needs_dir
+            && existing.preferred_distro.trim().is_empty()
+            && normalize_win_path(&existing.home_dir) == cand_win_home
         {
             return Err(format!("隔离 Home 目录与现有实例 \"{}\" 冲突", existing.name));
+        }
+        if !cand_wsl_home.is_empty()
+            && existing_needs_dir
+            && existing
+                .preferred_distro
+                .eq_ignore_ascii_case(candidate.preferred_distro.trim())
+            && !existing.wsl_home_dir.trim().is_empty()
+            && normalize_linux_path(&existing.wsl_home_dir) == cand_wsl_home
+        {
+            return Err(format!(
+                "WSL 隔离目录与同发行版实例 \"{}\" 冲突",
+                existing.name
+            ));
         }
     }
     Ok(())
@@ -336,7 +369,10 @@ mod tests {
             last_seen_distro: "".into(),
             isolate_home: true,
             isolate_user_profile: false,
+            isolate_config: true,
+            isolate_conversations: true,
             home_dir: r"D:\AGY-Profiles\Main\Home".into(),
+            wsl_home_dir: "".into(),
             icon_path: "".into(),
             created_at: "".into(),
         }];
@@ -357,6 +393,39 @@ mod tests {
             ..existing[0].clone()
         };
         assert!(validate_instance_conflicts(&existing, &sys_home, None, r"C:\Users\demo").is_err());
+
+        let wsl_inst = InstanceProfile {
+            id: "4".into(),
+            name: "Ubuntu-1".into(),
+            user_data_dir: r"D:\AGY-Profiles\U1".into(),
+            preferred_distro: "Ubuntu".into(),
+            last_seen_distro: "Ubuntu".into(),
+            isolate_home: true,
+            home_dir: "".into(),
+            wsl_home_dir: "/home/ikun/.agy-instances/u1".into(),
+            ..existing[0].clone()
+        };
+        assert!(validate_instance_conflicts(&existing, &wsl_inst, None, r"C:\Users\demo").is_ok());
+
+        let mut with_wsl = existing.clone();
+        with_wsl.push(wsl_inst.clone());
+        let wsl_dup = InstanceProfile {
+            id: "5".into(),
+            name: "Ubuntu-2".into(),
+            user_data_dir: r"D:\AGY-Profiles\U2".into(),
+            wsl_home_dir: "/home/ikun/.agy-instances/u1/".into(),
+            ..wsl_inst.clone()
+        };
+        assert!(validate_instance_conflicts(&with_wsl, &wsl_dup, None, r"C:\Users\demo").is_err());
+
+        let wsl_root_bad = InstanceProfile {
+            id: "6".into(),
+            name: "Ubuntu-Bad".into(),
+            user_data_dir: r"D:\AGY-Profiles\U3".into(),
+            wsl_home_dir: "/root".into(),
+            ..wsl_inst
+        };
+        assert!(validate_instance_conflicts(&with_wsl, &wsl_root_bad, None, r"C:\Users\demo").is_err());
     }
 
     #[test]

@@ -5,6 +5,7 @@ import type {
   AppConfig,
   AppSettingsPatch,
   AssetsMatrix,
+  BatchToggleAssetsRequest,
   BootstrapState,
   BundleResult,
   ConversationDetail,
@@ -15,6 +16,7 @@ import type {
   InstancesSnapshot,
   MountMode,
   RunningInstance,
+  SyncTargetAssetsRequest,
   ToggleAssetRequest,
 } from '../types/models';
 import {
@@ -62,11 +64,23 @@ function buildMockInstancesSnapshot(): InstancesSnapshot {
 function assertNoMockConflict(candidate: InstanceProfile, ignoreId?: string): void {
   const candUd = normalizeMockPath(candidate.userDataDir);
   if (!candUd) throw new Error('User Data 目录不能为空');
-  const candHome = candidate.isolateHome ? normalizeMockPath(candidate.homeDir) : '';
+  const isWsl = Boolean(candidate.preferredDistro.trim());
+  const needsIsolatedDir =
+    candidate.isolateHome && (candidate.isolateConfig || candidate.isolateConversations);
+  const candHome = needsIsolatedDir && !isWsl ? normalizeMockPath(candidate.homeDir) : '';
+  const candWslHome =
+    needsIsolatedDir && isWsl && candidate.wslHomeDir?.trim()
+      ? candidate.wslHomeDir.trim().replace(/\\/g, '/').replace(/\/+$/, '')
+      : '';
   const systemHome = normalizeMockPath('C:\\Users\\32188');
 
-  if (candidate.isolateHome && candHome && candHome === systemHome) {
+  if (needsIsolatedDir && !isWsl && candHome && candHome === systemHome) {
     throw new Error('隔离 Home 目录不能设置为系统默认用户目录');
+  }
+  if (needsIsolatedDir && isWsl && candWslHome) {
+    if (!candWslHome.startsWith('/') || candWslHome === '/' || candWslHome === '/root') {
+      throw new Error('WSL 隔离目录必须是合法的 Linux 绝对路径，且不能为 / 或 /root');
+    }
   }
 
   for (const existing of mockStore.config.instances) {
@@ -74,12 +88,23 @@ function assertNoMockConflict(candidate: InstanceProfile, ignoreId?: string): vo
     if (normalizeMockPath(existing.userDataDir) === candUd) {
       throw new Error(`User Data 目录与实例 "${existing.name}" 冲突`);
     }
+    const existingNeedsDir =
+      existing.isolateHome && (existing.isolateConfig || existing.isolateConversations);
     if (
       candHome &&
-      existing.isolateHome &&
+      existingNeedsDir &&
+      !existing.preferredDistro.trim() &&
       normalizeMockPath(existing.homeDir) === candHome
     ) {
       throw new Error(`隔离 Home 目录与实例 "${existing.name}" 冲突`);
+    }
+    if (
+      candWslHome &&
+      existingNeedsDir &&
+      existing.preferredDistro.trim().toLowerCase() === candidate.preferredDistro.trim().toLowerCase() &&
+      existing.wslHomeDir?.trim().replace(/\\/g, '/').replace(/\/+$/, '') === candWslHome
+    ) {
+      throw new Error(`WSL 隔离目录与同发行版实例 "${existing.name}" 冲突`);
     }
   }
 }
@@ -152,7 +177,10 @@ export async function adoptInstance(running: RunningInstance): Promise<Instances
     lastSeenDistro: running.stateDistro || running.distro,
     isolateHome: false,
     isolateUserProfile: false,
+    isolateConfig: mockStore.config.defaultIsolateConfig,
+    isolateConversations: mockStore.config.defaultIsolateConversations,
     homeDir: '',
+    wslHomeDir: '',
     iconPath: '',
     createdAt: new Date().toISOString(),
   };
@@ -228,30 +256,69 @@ export async function getAssetsMatrix(): Promise<AssetsMatrix> {
   return buildMockMatrix(mockStore);
 }
 
+function applyMockToggle(
+  assetId: string,
+  envKey: string,
+  enabled: boolean,
+  requestedMode?: MountMode,
+): void {
+  const row = mockStore.matrixRows.find((r) => r.id === assetId);
+  if (!row) return;
+  const target = mockStore.environments.find((e) => e.key === envKey);
+  if (!target) return;
+  const prev = row.cells[envKey];
+  const mode: MountMode = requestedMode ?? prev?.mountMode ?? mockStore.config.defaultWslMountMode;
+  const isWslSkill = row.kind === 'skill' && target.kind === 'wsl';
+  const nextCell = {
+    enabled,
+    present: enabled,
+    disabledStaged: !enabled && row.kind === 'skill' && mode === 'copy',
+    mountMode: mode,
+    isSymlink: enabled && isWslSkill && mode === 'symlink',
+    symlinkTarget:
+      enabled && isWslSkill && mode === 'symlink'
+        ? `/mnt/c/Users/32188/AppData/Roaming/AgyEnvManager/library/skills/${row.name}`
+        : '',
+    managedByExternal: prev?.managedByExternal ?? false,
+    blockedReason: null,
+  };
+  for (const peer of mockStore.environments) {
+    if (peer.configDirKey === target.configDirKey) {
+      row.cells[peer.key] = { ...nextCell };
+    }
+  }
+}
+
 export async function toggleAssetEnv(request: ToggleAssetRequest): Promise<AssetsMatrix> {
   if (isTauriRuntime()) {
     return invoke<AssetsMatrix>('toggle_asset_env', { request });
   }
   const row = mockStore.matrixRows.find((r) => r.id === request.assetId);
   if (!row) throw new Error('未找到目标资产');
-  if (row.windowsOnly && request.envKey.startsWith('wsl:') && request.enabled) {
-    throw new Error(`${row.name} 仅作用于 Windows Electron 窗口，不支持在 WSL 启用`);
+  applyMockToggle(request.assetId, request.envKey, request.enabled, request.mountMode);
+  return buildMockMatrix(mockStore);
+}
+
+export async function batchToggleAssets(request: BatchToggleAssetsRequest): Promise<AssetsMatrix> {
+  if (isTauriRuntime()) {
+    return invoke<AssetsMatrix>('batch_toggle_assets', { request });
   }
-  const prev = row.cells[request.envKey];
-  const mode: MountMode = request.mountMode ?? prev?.mountMode ?? mockStore.config.defaultWslMountMode;
-  row.cells[request.envKey] = {
-    enabled: request.enabled,
-    present: request.enabled ? true : mode === 'copy' ? false : false,
-    disabledStaged: !request.enabled && row.kind === 'skill' && mode === 'copy',
-    mountMode: mode,
-    isSymlink: request.enabled && row.kind === 'skill' && mode === 'symlink' && request.envKey.startsWith('wsl:'),
-    symlinkTarget:
-      request.enabled && row.kind === 'skill' && mode === 'symlink' && request.envKey.startsWith('wsl:')
-        ? `/mnt/c/Users/32188/AppData/Roaming/AgyEnvManager/library/skills/${row.name}`
-        : '',
-    managedByExternal: prev?.managedByExternal ?? false,
-    blockedReason: prev?.blockedReason ?? null,
-  };
+  for (const assetId of request.assetIds) {
+    applyMockToggle(assetId, request.envKey, request.enabled, request.mountMode);
+  }
+  return buildMockMatrix(mockStore);
+}
+
+export async function syncTargetAssets(request: SyncTargetAssetsRequest): Promise<AssetsMatrix> {
+  if (isTauriRuntime()) {
+    return invoke<AssetsMatrix>('sync_target_assets', { request });
+  }
+  for (const row of mockStore.matrixRows) {
+    if (request.kindFilter && row.kind !== request.kindFilter) continue;
+    const srcCell = row.cells[request.sourceEnvKey];
+    if (!srcCell) continue;
+    applyMockToggle(row.id, request.targetEnvKey, srcCell.enabled, srcCell.mountMode);
+  }
   return buildMockMatrix(mockStore);
 }
 

@@ -13,7 +13,10 @@ use crate::models::{
     AppConfig, EnvPolicy, EnvSwitchedEvent, InstanceProfile, InstanceViewItem, InstancesSnapshot,
     RunningInstance,
 };
-use crate::wsl::{hidden_command, list_wsl_distros, normalize_win_path};
+use crate::wsl::{
+    append_wslenv, hidden_command, list_wsl_distros, mark_wsl_distro_keep_alive,
+    normalize_win_path, resolve_wsl_home, set_active_instance_distros, wsl_ensure_dir,
+};
 
 pub fn default_user_data_dir() -> String {
     dirs::config_dir()
@@ -235,6 +238,24 @@ pub fn reconcile_instances(
         }
     }
 
+    let mut active_distros: HashSet<String> = HashSet::new();
+    for item in &managed_views {
+        if item.running && !item.live_distro.trim().is_empty() {
+            active_distros.insert(item.live_distro.trim().to_string());
+        }
+    }
+    for ri in &unmanaged {
+        let d = if !ri.state_distro.trim().is_empty() {
+            ri.state_distro.trim()
+        } else {
+            ri.distro.trim()
+        };
+        if !d.is_empty() {
+            active_distros.insert(d.to_string());
+        }
+    }
+    set_active_instance_distros(active_distros);
+
     (
         InstancesSnapshot {
             wsl_distros,
@@ -259,6 +280,121 @@ pub fn build_snapshot(config: &mut AppConfig) -> (InstancesSnapshot, Vec<EnvSwit
     reconcile_instances(config, running, distros, wsl_err)
 }
 
+pub fn resolve_target_distro(profile: &InstanceProfile) -> String {
+    match profile.env_policy {
+        EnvPolicy::Locked => profile.preferred_distro.trim().to_string(),
+        EnvPolicy::AutoFollow => {
+            if !profile.last_seen_distro.trim().is_empty() {
+                profile.last_seen_distro.trim().to_string()
+            } else {
+                profile.preferred_distro.trim().to_string()
+            }
+        }
+    }
+}
+
+pub fn resolve_windows_isolation_home(profile: &InstanceProfile) -> String {
+    if !profile.home_dir.trim().is_empty() {
+        profile.home_dir.trim().to_string()
+    } else {
+        format!(r"{}\Home", profile.user_data_dir.trim_end_matches(['\\', '/']))
+    }
+}
+
+pub fn resolve_wsl_isolation_root(profile: &InstanceProfile, resolved_wsl_home: &str) -> String {
+    if !profile.wsl_home_dir.trim().is_empty() {
+        profile.wsl_home_dir.trim().trim_end_matches('/').to_string()
+    } else {
+        format!(
+            "{}/.agy-instances/{}",
+            resolved_wsl_home.trim_end_matches('/'),
+            profile.id
+        )
+    }
+}
+
+pub fn build_launch_env_overrides(
+    profile: &InstanceProfile,
+    target_distro: &str,
+    default_win_home: &str,
+    resolved_wsl_home: Option<&str>,
+    existing_wslenv: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut envs = Vec::new();
+    // Always inject ANTIGRAVITY_USER_DATA_DIR so Powertools Sidecar attaches cleanly.
+    envs.push((
+        "ANTIGRAVITY_USER_DATA_DIR".to_string(),
+        profile.user_data_dir.clone(),
+    ));
+    let mut wslenv_keys = vec!["ANTIGRAVITY_USER_DATA_DIR/p"];
+
+    let iso_cfg = profile.isolate_home && profile.isolate_config;
+    let iso_conv = profile.isolate_home && profile.isolate_conversations;
+
+    if iso_cfg || iso_conv {
+        if target_distro.trim().is_empty() {
+            let iso_home = resolve_windows_isolation_home(profile);
+            let iso_gemini = format!(r"{}\.gemini", iso_home.trim_end_matches(['\\', '/']));
+            let iso_app_data = format!(r"{iso_gemini}\antigravity");
+            if iso_cfg && iso_conv {
+                envs.push(("HOME".to_string(), iso_home.clone()));
+                envs.push(("ANTIGRAVITY_GEMINI_DIR".to_string(), iso_gemini));
+                envs.push(("ANTIGRAVITY_APP_DATA_DIR".to_string(), iso_app_data));
+                if profile.isolate_user_profile {
+                    envs.push(("USERPROFILE".to_string(), iso_home));
+                }
+            } else if iso_cfg {
+                envs.push(("ANTIGRAVITY_GEMINI_DIR".to_string(), iso_gemini));
+                if !default_win_home.trim().is_empty() {
+                    let def_app_data = format!(
+                        r"{}\.gemini\antigravity",
+                        default_win_home.trim_end_matches(['\\', '/'])
+                    );
+                    envs.push(("ANTIGRAVITY_APP_DATA_DIR".to_string(), def_app_data));
+                }
+            } else {
+                envs.push(("ANTIGRAVITY_APP_DATA_DIR".to_string(), iso_app_data));
+            }
+        } else {
+            let base_home = resolved_wsl_home.unwrap_or("/root").trim_end_matches('/');
+            let wsl_root = resolve_wsl_isolation_root(profile, base_home);
+            if iso_cfg && iso_conv {
+                envs.push((
+                    "ANTIGRAVITY_GEMINI_DIR".to_string(),
+                    format!("{wsl_root}/.gemini"),
+                ));
+                envs.push((
+                    "ANTIGRAVITY_APP_DATA_DIR".to_string(),
+                    format!("{wsl_root}/.gemini/antigravity"),
+                ));
+                wslenv_keys.push("ANTIGRAVITY_GEMINI_DIR/u");
+                wslenv_keys.push("ANTIGRAVITY_APP_DATA_DIR/u");
+            } else if iso_cfg {
+                envs.push((
+                    "ANTIGRAVITY_GEMINI_DIR".to_string(),
+                    format!("{wsl_root}/.gemini"),
+                ));
+                envs.push((
+                    "ANTIGRAVITY_APP_DATA_DIR".to_string(),
+                    format!("{base_home}/.gemini/antigravity"),
+                ));
+                wslenv_keys.push("ANTIGRAVITY_GEMINI_DIR/u");
+                wslenv_keys.push("ANTIGRAVITY_APP_DATA_DIR/u");
+            } else {
+                envs.push((
+                    "ANTIGRAVITY_APP_DATA_DIR".to_string(),
+                    format!("{wsl_root}/.gemini/antigravity"),
+                ));
+                wslenv_keys.push("ANTIGRAVITY_APP_DATA_DIR/u");
+            }
+        }
+    }
+
+    let next_wslenv = append_wslenv(existing_wslenv, &wslenv_keys);
+    envs.push(("WSLENV".to_string(), next_wslenv));
+    envs
+}
+
 pub fn launch_profile(config: &AppConfig, profile: &InstanceProfile) -> Result<(), String> {
     let exe = Path::new(&config.antigravity_exe);
     if !exe.exists() {
@@ -267,16 +403,41 @@ pub fn launch_profile(config: &AppConfig, profile: &InstanceProfile) -> Result<(
     fs::create_dir_all(&profile.user_data_dir)
         .map_err(|e| format!("创建 User Data 目录失败：{e}"))?;
 
-    let target_distro = match profile.env_policy {
-        EnvPolicy::Locked => &profile.preferred_distro,
-        EnvPolicy::AutoFollow => {
-            if !profile.last_seen_distro.is_empty() {
-                &profile.last_seen_distro
+    let target_distro = resolve_target_distro(profile);
+    let default_win_home = crate::assets_library::default_windows_home();
+    let mut resolved_wsl_home: Option<String> = None;
+
+    let iso_cfg = profile.isolate_home && profile.isolate_config;
+    let iso_conv = profile.isolate_home && profile.isolate_conversations;
+
+    if !target_distro.is_empty() {
+        // Prevent any active lease reaper from terminating the distro we are launching into.
+        mark_wsl_distro_keep_alive(&target_distro);
+        if iso_cfg || iso_conv {
+            let need_base_home = profile.wsl_home_dir.trim().is_empty() || (iso_cfg && !iso_conv);
+            let base_home = if need_base_home {
+                resolve_wsl_home(&target_distro).unwrap_or_else(|_| "/root".to_string())
             } else {
-                &profile.preferred_distro
+                String::new()
+            };
+            let wsl_root = resolve_wsl_isolation_root(profile, &base_home);
+            if iso_cfg {
+                let _ = wsl_ensure_dir(&target_distro, &format!("{wsl_root}/.gemini/config"));
             }
+            if iso_conv {
+                let _ = wsl_ensure_dir(&target_distro, &format!("{wsl_root}/.gemini/antigravity"));
+            }
+            resolved_wsl_home = Some(base_home);
         }
-    };
+    } else if iso_cfg || iso_conv {
+        let home = resolve_windows_isolation_home(profile);
+        if iso_cfg {
+            let _ = fs::create_dir_all(Path::new(&home).join(".gemini").join("config"));
+        }
+        if iso_conv {
+            let _ = fs::create_dir_all(Path::new(&home).join(".gemini").join("antigravity"));
+        }
+    }
 
     let mut cmd = std::process::Command::new(&config.antigravity_exe);
     cmd.arg("--remote-debugging-port=0");
@@ -289,15 +450,16 @@ pub fn launch_profile(config: &AppConfig, profile: &InstanceProfile) -> Result<(
     if let Some(parent) = exe.parent() {
         cmd.current_dir(parent);
     }
-    // Always inject ANTIGRAVITY_USER_DATA_DIR so Powertools Sidecar attaches cleanly.
-    cmd.env("ANTIGRAVITY_USER_DATA_DIR", &profile.user_data_dir);
-    if profile.isolate_home && !profile.home_dir.trim().is_empty() {
-        fs::create_dir_all(&profile.home_dir)
-            .map_err(|e| format!("创建隔离 Home 目录失败：{e}"))?;
-        cmd.env("HOME", &profile.home_dir);
-        if profile.isolate_user_profile {
-            cmd.env("USERPROFILE", &profile.home_dir);
-        }
+
+    let existing_wslenv = std::env::var("WSLENV").ok();
+    for (k, v) in build_launch_env_overrides(
+        profile,
+        &target_distro,
+        &default_win_home,
+        resolved_wsl_home.as_deref(),
+        existing_wslenv.as_deref(),
+    ) {
+        cmd.env(k, v);
     }
 
     cmd.spawn().map_err(|e| format!("启动实例失败：{e}"))?;
@@ -323,7 +485,11 @@ pub fn stop_profile(user_data_dir: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn start_background_monitor(app: AppHandle, config_state: Arc<Mutex<AppConfig>>) {
+pub fn start_background_monitor(
+    app: AppHandle,
+    config_state: Arc<Mutex<AppConfig>>,
+    running_state: Arc<Mutex<HashMap<String, String>>>,
+) {
     std::thread::spawn(move || {
         let (tx, rx) = std::sync::mpsc::channel::<notify::Result<Event>>();
         let mut watcher: Option<RecommendedWatcher> = notify::recommended_watcher(tx).ok();
@@ -354,6 +520,21 @@ pub fn start_background_monitor(app: AppHandle, config_state: Arc<Mutex<AppConfi
                 let save_opt = if dirty { Some(cfg.clone()) } else { None };
                 (snap, evts, save_opt)
             };
+
+            {
+                let mut map = HashMap::new();
+                for item in &snapshot.managed {
+                    if item.running {
+                        map.insert(
+                            normalize_win_path(&item.profile.user_data_dir),
+                            item.live_distro.clone(),
+                        );
+                    }
+                }
+                if let Ok(mut guard) = running_state.lock() {
+                    *guard = map;
+                }
+            }
 
             if let Some(cfg) = cfg_to_save {
                 let _ = save_app_config(&cfg);
@@ -390,6 +571,9 @@ mod tests {
             library_root: String::new(),
             default_wsl_mount_mode: crate::models::MountMode::Symlink,
             poll_interval_seconds: 3,
+            default_isolate_config: true,
+            default_isolate_conversations: true,
+            default_isolate_user_profile: true,
             instances: vec![
                 InstanceProfile {
                     id: "1".into(),
@@ -400,7 +584,10 @@ mod tests {
                     last_seen_distro: "Ubuntu".into(),
                     isolate_home: false,
                     isolate_user_profile: false,
+                    isolate_config: true,
+                    isolate_conversations: true,
                     home_dir: String::new(),
+                    wsl_home_dir: String::new(),
                     icon_path: String::new(),
                     created_at: String::new(),
                 },
@@ -413,7 +600,10 @@ mod tests {
                     last_seen_distro: "Ubuntu".into(),
                     isolate_home: false,
                     isolate_user_profile: false,
+                    isolate_config: true,
+                    isolate_conversations: true,
                     home_dir: String::new(),
+                    wsl_home_dir: String::new(),
                     icon_path: String::new(),
                     created_at: String::new(),
                 },
@@ -465,6 +655,9 @@ mod tests {
             library_root: String::new(),
             default_wsl_mount_mode: crate::models::MountMode::Symlink,
             poll_interval_seconds: 3,
+            default_isolate_config: true,
+            default_isolate_conversations: true,
+            default_isolate_user_profile: true,
             instances: Vec::new(),
         };
         let running = vec![
@@ -491,5 +684,147 @@ mod tests {
         let (snap, _, _) = reconcile_instances(&mut cfg, running, vec!["Ubuntu".into()], None);
         assert_eq!(snap.unmanaged.len(), 1);
         assert_eq!(snap.unmanaged[0].pid, 1001);
+    }
+
+    #[test]
+    fn builds_launch_env_overrides_for_windows_and_wsl_isolation() {
+        let win_iso = InstanceProfile {
+            id: "w1".into(),
+            name: "Win-Iso".into(),
+            user_data_dir: r"D:\AGY-Profiles\Win1".into(),
+            env_policy: EnvPolicy::Locked,
+            preferred_distro: String::new(),
+            last_seen_distro: String::new(),
+            isolate_home: true,
+            isolate_user_profile: true,
+            isolate_config: true,
+            isolate_conversations: true,
+            home_dir: r"D:\AGY-Profiles\Win1\Home".into(),
+            wsl_home_dir: String::new(),
+            icon_path: String::new(),
+            created_at: String::new(),
+        };
+        let win_env: HashMap<String, String> =
+            build_launch_env_overrides(&win_iso, "", r"C:\Users\demo", None, Some("EXISTING/u"))
+                .into_iter()
+                .collect();
+        assert_eq!(win_env["ANTIGRAVITY_USER_DATA_DIR"], r"D:\AGY-Profiles\Win1");
+        assert_eq!(win_env["HOME"], r"D:\AGY-Profiles\Win1\Home");
+        assert_eq!(win_env["USERPROFILE"], r"D:\AGY-Profiles\Win1\Home");
+        assert_eq!(win_env["ANTIGRAVITY_GEMINI_DIR"], r"D:\AGY-Profiles\Win1\Home\.gemini");
+        assert_eq!(
+            win_env["ANTIGRAVITY_APP_DATA_DIR"],
+            r"D:\AGY-Profiles\Win1\Home\.gemini\antigravity"
+        );
+        assert_eq!(win_env["WSLENV"], "EXISTING/u:ANTIGRAVITY_USER_DATA_DIR/p");
+
+        let win_cfg_only = InstanceProfile {
+            isolate_conversations: false,
+            ..win_iso.clone()
+        };
+        let win_cfg_env: HashMap<String, String> =
+            build_launch_env_overrides(&win_cfg_only, "", r"C:\Users\demo", None, None)
+                .into_iter()
+                .collect();
+        assert_eq!(
+            win_cfg_env["ANTIGRAVITY_GEMINI_DIR"],
+            r"D:\AGY-Profiles\Win1\Home\.gemini"
+        );
+        assert_eq!(
+            win_cfg_env["ANTIGRAVITY_APP_DATA_DIR"],
+            r"C:\Users\demo\.gemini\antigravity"
+        );
+        assert!(!win_cfg_env.contains_key("USERPROFILE"));
+
+        let win_conv_only = InstanceProfile {
+            isolate_config: false,
+            isolate_conversations: true,
+            ..win_iso.clone()
+        };
+        let win_conv_env: HashMap<String, String> =
+            build_launch_env_overrides(&win_conv_only, "", r"C:\Users\demo", None, None)
+                .into_iter()
+                .collect();
+        assert!(!win_conv_env.contains_key("ANTIGRAVITY_GEMINI_DIR"));
+        assert_eq!(
+            win_conv_env["ANTIGRAVITY_APP_DATA_DIR"],
+            r"D:\AGY-Profiles\Win1\Home\.gemini\antigravity"
+        );
+
+        let wsl_plain = InstanceProfile {
+            id: "u1".into(),
+            preferred_distro: "Ubuntu".into(),
+            last_seen_distro: "Ubuntu".into(),
+            isolate_home: false,
+            isolate_user_profile: false,
+            isolate_config: true,
+            isolate_conversations: true,
+            home_dir: String::new(),
+            ..win_iso.clone()
+        };
+        let wsl_plain_env: HashMap<String, String> =
+            build_launch_env_overrides(&wsl_plain, "Ubuntu", r"C:\Users\demo", Some("/home/ikun"), None)
+                .into_iter()
+                .collect();
+        assert!(!wsl_plain_env.contains_key("ANTIGRAVITY_GEMINI_DIR"));
+        assert_eq!(wsl_plain_env["WSLENV"], "ANTIGRAVITY_USER_DATA_DIR/p");
+
+        let wsl_iso = InstanceProfile {
+            id: "u2".into(),
+            isolate_home: true,
+            ..wsl_plain.clone()
+        };
+        let wsl_iso_env: HashMap<String, String> =
+            build_launch_env_overrides(&wsl_iso, "Ubuntu", r"C:\Users\demo", Some("/home/ikun"), None)
+                .into_iter()
+                .collect();
+        assert_eq!(
+            wsl_iso_env["ANTIGRAVITY_GEMINI_DIR"],
+            "/home/ikun/.agy-instances/u2/.gemini"
+        );
+        assert_eq!(
+            wsl_iso_env["ANTIGRAVITY_APP_DATA_DIR"],
+            "/home/ikun/.agy-instances/u2/.gemini/antigravity"
+        );
+        assert_eq!(
+            wsl_iso_env["WSLENV"],
+            "ANTIGRAVITY_USER_DATA_DIR/p:ANTIGRAVITY_GEMINI_DIR/u:ANTIGRAVITY_APP_DATA_DIR/u"
+        );
+
+        let wsl_cfg_only = InstanceProfile {
+            isolate_conversations: false,
+            ..wsl_iso.clone()
+        };
+        let wsl_cfg_env: HashMap<String, String> =
+            build_launch_env_overrides(&wsl_cfg_only, "Ubuntu", r"C:\Users\demo", Some("/home/ikun"), None)
+                .into_iter()
+                .collect();
+        assert_eq!(
+            wsl_cfg_env["ANTIGRAVITY_GEMINI_DIR"],
+            "/home/ikun/.agy-instances/u2/.gemini"
+        );
+        assert_eq!(
+            wsl_cfg_env["ANTIGRAVITY_APP_DATA_DIR"],
+            "/home/ikun/.gemini/antigravity"
+        );
+
+        let wsl_conv_only = InstanceProfile {
+            isolate_config: false,
+            isolate_conversations: true,
+            ..wsl_iso
+        };
+        let wsl_conv_env: HashMap<String, String> =
+            build_launch_env_overrides(&wsl_conv_only, "Ubuntu", r"C:\Users\demo", Some("/home/ikun"), None)
+                .into_iter()
+                .collect();
+        assert!(!wsl_conv_env.contains_key("ANTIGRAVITY_GEMINI_DIR"));
+        assert_eq!(
+            wsl_conv_env["ANTIGRAVITY_APP_DATA_DIR"],
+            "/home/ikun/.agy-instances/u2/.gemini/antigravity"
+        );
+        assert_eq!(
+            wsl_conv_env["WSLENV"],
+            "ANTIGRAVITY_USER_DATA_DIR/p:ANTIGRAVITY_APP_DATA_DIR/u"
+        );
     }
 }

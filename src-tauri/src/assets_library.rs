@@ -5,13 +5,16 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::config_io::{copy_dir_recursive, save_library_manifest, write_json_atomic};
+use crate::instances::{resolve_windows_isolation_home, resolve_wsl_isolation_root};
 use crate::models::{
-    AppConfig, AssetCellState, AssetKind, AssetMatrixRow, AssetOrigin, AssetsMatrix, EnvBinding,
-    EnvTarget, LibraryItem, LibraryManifest, MountMode, ToggleAssetRequest,
+    AppConfig, AssetCellState, AssetKind, AssetMatrixRow, AssetOrigin, AssetsMatrix,
+    BatchToggleAssetsRequest, EnvBinding, EnvPolicy, EnvTarget, InstanceProfile, LibraryItem,
+    LibraryManifest, MountMode, SyncTargetAssetsRequest, ToggleAssetRequest,
 };
 use crate::wsl::{
-    list_wsl_distros, resolve_wsl_home, windows_to_wsl_path, wsl_copy_dir, wsl_create_symlink,
-    wsl_inspect_dir_entry, wsl_inspect_skills_dir, wsl_move_path, wsl_to_unc_path, wsl_unlink,
+    acquire_wsl_lease, list_wsl_distros, normalize_linux_path, normalize_win_path,
+    resolve_wsl_home, windows_to_wsl_path, wsl_batch_toggle_skills, wsl_check_node_version,
+    wsl_copy_dir, wsl_inspect_skills_dir, wsl_to_unc_path, WslDistroLease, WslSkillBatchOp,
 };
 
 pub fn default_windows_home() -> String {
@@ -20,44 +23,345 @@ pub fn default_windows_home() -> String {
         .unwrap_or_default()
 }
 
-pub fn discover_environments(config: &AppConfig) -> Vec<EnvTarget> {
-    let mut envs = Vec::new();
-    let win_home = default_windows_home();
-    if !win_home.is_empty() {
-        envs.push(EnvTarget {
-            key: "windows".to_string(),
-            label: "Windows".to_string(),
-            kind: "windows".to_string(),
-            distro: String::new(),
-            home_dir: win_home,
-        });
+pub fn resolve_instance_effective_distro(
+    profile: &InstanceProfile,
+    running_distro: Option<&str>,
+) -> String {
+    if let Some(live) = running_distro {
+        return live.trim().to_string();
     }
-
-    let (distros, _) = list_wsl_distros();
-    for distro in distros {
-        let home = resolve_wsl_home(&distro).unwrap_or_else(|_| "/root".to_string());
-        envs.push(EnvTarget {
-            key: format!("wsl:{distro}"),
-            label: distro.clone(),
-            kind: "wsl".to_string(),
-            distro,
-            home_dir: home,
-        });
+    match profile.env_policy {
+        EnvPolicy::Locked => profile.preferred_distro.trim().to_string(),
+        EnvPolicy::AutoFollow => {
+            if !profile.last_seen_distro.trim().is_empty() {
+                profile.last_seen_distro.trim().to_string()
+            } else {
+                profile.preferred_distro.trim().to_string()
+            }
+        }
     }
+}
 
+fn make_config_dir_key(kind: &str, distro: &str, home_dir: &str) -> (String, String) {
+    if kind == "wsl" {
+        let linux_cfg = format!("{}/.gemini/config", home_dir.trim_end_matches('/'));
+        let key = format!(
+            "wsl:{}:{}",
+            distro.trim().to_lowercase(),
+            normalize_linux_path(&linux_cfg)
+        );
+        let unc = wsl_to_unc_path(distro, &linux_cfg);
+        (key, unc)
+    } else {
+        let cfg = PathBuf::from(home_dir)
+            .join(".gemini")
+            .join("config")
+            .to_string_lossy()
+            .to_string();
+        let key = format!("win:{}", normalize_win_path(&cfg));
+        (key, cfg)
+    }
+}
+
+fn populate_shared_with(targets: &mut [EnvTarget]) {
+    let mut by_key: HashMap<String, Vec<String>> = HashMap::new();
+    for t in targets.iter() {
+        by_key
+            .entry(t.config_dir_key.clone())
+            .or_default()
+            .push(t.label.clone());
+    }
+    for t in targets.iter_mut() {
+        let mut peers: Vec<String> = Vec::new();
+        if let Some(names) = by_key.get(&t.config_dir_key) {
+            let mut skipped_self = false;
+            for name in names {
+                if !skipped_self && name == &t.label {
+                    skipped_self = true;
+                    continue;
+                }
+                peers.push(name.clone());
+            }
+        }
+        t.shared_with = peers;
+    }
+}
+
+fn acquire_leases_for_distros(distros: impl IntoIterator<Item = String>) -> Vec<WslDistroLease> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut leases = Vec::new();
+    for d in distros {
+        let clean = d.trim().to_string();
+        if clean.is_empty() {
+            continue;
+        }
+        if seen.insert(clean.to_lowercase()) {
+            leases.push(acquire_wsl_lease(&clean));
+        }
+    }
+    leases
+}
+
+pub fn discover_targets(
+    config: &AppConfig,
+    running_map: &HashMap<String, String>,
+) -> Vec<EnvTarget> {
+    let (wsl_distros, _) = list_wsl_distros();
+    let mut lease_distros = wsl_distros.clone();
     for inst in &config.instances {
-        if inst.isolate_home && !inst.home_dir.trim().is_empty() {
-            envs.push(EnvTarget {
-                key: format!("instance:{}", inst.id),
-                label: inst.name.clone(),
-                kind: "isolated-home".to_string(),
+        let run_d = running_map
+            .get(&normalize_win_path(&inst.user_data_dir))
+            .map(|s| s.as_str());
+        let eff = resolve_instance_effective_distro(inst, run_d);
+        if !eff.is_empty() {
+            lease_distros.push(eff);
+        }
+    }
+    let _leases = acquire_leases_for_distros(lease_distros);
+
+    let mut targets = Vec::new();
+    let win_home = default_windows_home();
+    let mut covered_default_keys: HashSet<String> = HashSet::new();
+
+    // 1. Instance-first targets
+    for inst in &config.instances {
+        let ud_key = normalize_win_path(&inst.user_data_dir);
+        let run_opt = running_map.get(&ud_key).map(|s| s.as_str());
+        let running = run_opt.is_some();
+        let eff_distro = resolve_instance_effective_distro(inst, run_opt);
+
+        let isolated_cfg = inst.isolate_home && inst.isolate_config;
+        if eff_distro.is_empty() {
+            if isolated_cfg {
+                let home = resolve_windows_isolation_home(inst);
+                let (cfg_key, cfg_path) = make_config_dir_key("isolated-home", "", &home);
+                targets.push(EnvTarget {
+                    key: format!("inst:{}", inst.id),
+                    label: inst.name.clone(),
+                    kind: "isolated-home".to_string(),
+                    target_type: "instance".to_string(),
+                    instance_id: Some(inst.id.clone()),
+                    distro: String::new(),
+                    home_dir: home,
+                    isolated: true,
+                    running,
+                    config_dir_key: cfg_key,
+                    shared_with: Vec::new(),
+                    config_path: cfg_path,
+                });
+            } else {
+                let (cfg_key, cfg_path) = make_config_dir_key("windows", "", &win_home);
+                covered_default_keys.insert(cfg_key.clone());
+                targets.push(EnvTarget {
+                    key: format!("inst:{}", inst.id),
+                    label: inst.name.clone(),
+                    kind: "windows".to_string(),
+                    target_type: "instance".to_string(),
+                    instance_id: Some(inst.id.clone()),
+                    distro: String::new(),
+                    home_dir: win_home.clone(),
+                    isolated: false,
+                    running,
+                    config_dir_key: cfg_key,
+                    shared_with: Vec::new(),
+                    config_path: cfg_path,
+                });
+            }
+        } else {
+            let base_home = resolve_wsl_home(&eff_distro).unwrap_or_else(|_| "/root".to_string());
+            if isolated_cfg {
+                let wsl_root = resolve_wsl_isolation_root(inst, &base_home);
+                let (cfg_key, cfg_path) = make_config_dir_key("wsl", &eff_distro, &wsl_root);
+                targets.push(EnvTarget {
+                    key: format!("inst:{}", inst.id),
+                    label: inst.name.clone(),
+                    kind: "wsl".to_string(),
+                    target_type: "instance".to_string(),
+                    instance_id: Some(inst.id.clone()),
+                    distro: eff_distro,
+                    home_dir: wsl_root,
+                    isolated: true,
+                    running,
+                    config_dir_key: cfg_key,
+                    shared_with: Vec::new(),
+                    config_path: cfg_path,
+                });
+            } else {
+                let (cfg_key, cfg_path) = make_config_dir_key("wsl", &eff_distro, &base_home);
+                covered_default_keys.insert(cfg_key.clone());
+                targets.push(EnvTarget {
+                    key: format!("inst:{}", inst.id),
+                    label: inst.name.clone(),
+                    kind: "wsl".to_string(),
+                    target_type: "instance".to_string(),
+                    instance_id: Some(inst.id.clone()),
+                    distro: eff_distro,
+                    home_dir: base_home,
+                    isolated: false,
+                    running,
+                    config_dir_key: cfg_key,
+                    shared_with: Vec::new(),
+                    config_path: cfg_path,
+                });
+            }
+        }
+    }
+
+    // 2. Fallback environment targets not yet covered by any non-isolated instance
+    if !win_home.is_empty() {
+        let (cfg_key, cfg_path) = make_config_dir_key("windows", "", &win_home);
+        if !covered_default_keys.contains(&cfg_key) {
+            targets.push(EnvTarget {
+                key: "windows".to_string(),
+                label: "Windows".to_string(),
+                kind: "windows".to_string(),
+                target_type: "environment".to_string(),
+                instance_id: None,
                 distro: String::new(),
-                home_dir: inst.home_dir.clone(),
+                home_dir: win_home,
+                isolated: false,
+                running: false,
+                config_dir_key: cfg_key,
+                shared_with: Vec::new(),
+                config_path: cfg_path,
             });
         }
     }
 
-    envs
+    for distro in wsl_distros {
+        let home = resolve_wsl_home(&distro).unwrap_or_else(|_| "/root".to_string());
+        let (cfg_key, cfg_path) = make_config_dir_key("wsl", &distro, &home);
+        if !covered_default_keys.contains(&cfg_key) {
+            targets.push(EnvTarget {
+                key: format!("wsl:{distro}"),
+                label: distro.clone(),
+                kind: "wsl".to_string(),
+                target_type: "environment".to_string(),
+                instance_id: None,
+                distro,
+                home_dir: home,
+                isolated: false,
+                running: false,
+                config_dir_key: cfg_key,
+                shared_with: Vec::new(),
+                config_path: cfg_path,
+            });
+        }
+    }
+
+    populate_shared_with(&mut targets);
+    targets
+}
+
+/// Deduplicated conversation targets honoring per-instance `isolate_conversations`.
+/// Shared default environments use `windows` / `wsl:<distro>` labels so shared chats are
+/// clearly attributed to the environment rather than one arbitrary instance.
+pub fn discover_conversation_targets(config: &AppConfig) -> Vec<EnvTarget> {
+    let (wsl_distros, _) = list_wsl_distros();
+    let mut lease_distros = wsl_distros.clone();
+    for inst in &config.instances {
+        let eff = resolve_instance_effective_distro(inst, None);
+        if !eff.is_empty() {
+            lease_distros.push(eff);
+        }
+    }
+    let _leases = acquire_leases_for_distros(lease_distros);
+
+    let mut targets = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let win_home = default_windows_home();
+
+    // 1. Default shared environments first so shared conversations show environment names.
+    if !win_home.is_empty() {
+        let (cfg_key, cfg_path) = make_config_dir_key("windows", "", &win_home);
+        if seen.insert(cfg_key.clone()) {
+            targets.push(EnvTarget {
+                key: "windows".to_string(),
+                label: "Windows".to_string(),
+                kind: "windows".to_string(),
+                target_type: "environment".to_string(),
+                instance_id: None,
+                distro: String::new(),
+                home_dir: win_home.clone(),
+                isolated: false,
+                running: false,
+                config_dir_key: cfg_key,
+                shared_with: Vec::new(),
+                config_path: cfg_path,
+            });
+        }
+    }
+
+    for distro in wsl_distros {
+        let home = resolve_wsl_home(&distro).unwrap_or_else(|_| "/root".to_string());
+        let (cfg_key, cfg_path) = make_config_dir_key("wsl", &distro, &home);
+        if seen.insert(cfg_key.clone()) {
+            targets.push(EnvTarget {
+                key: format!("wsl:{distro}"),
+                label: distro.clone(),
+                kind: "wsl".to_string(),
+                target_type: "environment".to_string(),
+                instance_id: None,
+                distro,
+                home_dir: home,
+                isolated: false,
+                running: false,
+                config_dir_key: cfg_key,
+                shared_with: Vec::new(),
+                config_path: cfg_path,
+            });
+        }
+    }
+
+    // 2. Instances with independent conversation storage.
+    for inst in &config.instances {
+        if !(inst.isolate_home && inst.isolate_conversations) {
+            continue;
+        }
+        let eff_distro = resolve_instance_effective_distro(inst, None);
+        if eff_distro.is_empty() {
+            let home = resolve_windows_isolation_home(inst);
+            let (cfg_key, cfg_path) = make_config_dir_key("isolated-home", "", &home);
+            if seen.insert(cfg_key.clone()) {
+                targets.push(EnvTarget {
+                    key: format!("inst:{}", inst.id),
+                    label: inst.name.clone(),
+                    kind: "isolated-home".to_string(),
+                    target_type: "instance".to_string(),
+                    instance_id: Some(inst.id.clone()),
+                    distro: String::new(),
+                    home_dir: home,
+                    isolated: true,
+                    running: false,
+                    config_dir_key: cfg_key,
+                    shared_with: Vec::new(),
+                    config_path: cfg_path,
+                });
+            }
+        } else {
+            let base_home = resolve_wsl_home(&eff_distro).unwrap_or_else(|_| "/root".to_string());
+            let wsl_root = resolve_wsl_isolation_root(inst, &base_home);
+            let (cfg_key, cfg_path) = make_config_dir_key("wsl", &eff_distro, &wsl_root);
+            if seen.insert(cfg_key.clone()) {
+                targets.push(EnvTarget {
+                    key: format!("inst:{}", inst.id),
+                    label: inst.name.clone(),
+                    kind: "wsl".to_string(),
+                    target_type: "instance".to_string(),
+                    instance_id: Some(inst.id.clone()),
+                    distro: eff_distro,
+                    home_dir: wsl_root,
+                    isolated: true,
+                    running: false,
+                    config_dir_key: cfg_key,
+                    shared_with: Vec::new(),
+                    config_path: cfg_path,
+                });
+            }
+        }
+    }
+
+    targets
 }
 
 pub fn env_gemini_config_dir(env: &EnvTarget) -> PathBuf {
@@ -131,12 +435,15 @@ fn read_auto_synced_plugins(sync_state_path: &Path) -> HashSet<String> {
     set
 }
 
-/// Updates only `plugins.<name>.enabled` in target config.json, preserving all unrelated keys.
-pub fn update_plugin_enabled_in_config(
+/// Updates multiple `plugins.<name>.enabled` entries in target config.json in a single read/write,
+/// preserving all unrelated keys.
+pub fn update_plugins_enabled_in_config(
     config_json_path: &Path,
-    plugin_name: &str,
-    enabled: bool,
+    updates: &[(String, bool)],
 ) -> Result<(), String> {
+    if updates.is_empty() {
+        return Ok(());
+    }
     let mut root: Value = if config_json_path.exists() {
         let raw = fs::read_to_string(config_json_path)
             .map_err(|e| format!("读取 config.json 失败：{e}"))?;
@@ -157,18 +464,29 @@ pub fn update_plugin_enabled_in_config(
         *plugins_val = Value::Object(Map::new());
     }
     let plugins_obj = plugins_val.as_object_mut().unwrap();
-    let entry_val = plugins_obj
-        .entry(plugin_name.to_string())
-        .or_insert_with(|| Value::Object(Map::new()));
-    if !entry_val.is_object() {
-        *entry_val = Value::Object(Map::new());
+    for (plugin_name, enabled) in updates {
+        let entry_val = plugins_obj
+            .entry(plugin_name.clone())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !entry_val.is_object() {
+            *entry_val = Value::Object(Map::new());
+        }
+        entry_val
+            .as_object_mut()
+            .unwrap()
+            .insert("enabled".to_string(), Value::Bool(*enabled));
     }
-    entry_val
-        .as_object_mut()
-        .unwrap()
-        .insert("enabled".to_string(), Value::Bool(enabled));
 
     write_json_atomic(config_json_path, &root)
+}
+
+#[allow(dead_code)]
+pub fn update_plugin_enabled_in_config(
+    config_json_path: &Path,
+    plugin_name: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    update_plugins_enabled_in_config(config_json_path, &[(plugin_name.to_string(), enabled)])
 }
 
 fn is_windows_symlink(path: &Path) -> (bool, String) {
@@ -183,13 +501,116 @@ fn is_windows_symlink(path: &Path) -> (bool, String) {
     }
 }
 
-pub fn build_assets_matrix(config: &AppConfig, manifest: &LibraryManifest) -> AssetsMatrix {
-    let environments = discover_environments(config);
+struct ScannedSkill {
+    name: String,
+    source_path: String,
+    is_symlink: bool,
+    symlink_target: String,
+}
+
+struct ScannedPlugin {
+    name: String,
+    source_path: String,
+    version: String,
+    is_auto: bool,
+    enabled: bool,
+}
+
+struct ScannedEnvAssets {
+    active_skills: Vec<ScannedSkill>,
+    disabled_skills: Vec<(String, String)>,
+    plugins: Vec<ScannedPlugin>,
+}
+
+fn scan_env_assets(env: &EnvTarget) -> ScannedEnvAssets {
+    let cfg_dir = env_gemini_config_dir(env);
+    let skills_dir = cfg_dir.join("skills");
+    let disabled_dir = cfg_dir.join(".skills-disabled");
+    let plugins_dir = cfg_dir.join("plugins");
+    let enabled_map = read_plugin_enabled_map(&cfg_dir.join("config.json"));
+    let auto_synced = read_auto_synced_plugins(&cfg_dir.join("remote_plugin_sync_state.json"));
+
+    let wsl_skill_links = if env.kind == "wsl" {
+        let linux_skills = format!("{}/.gemini/config/skills", env.home_dir.trim_end_matches('/'));
+        Some(wsl_inspect_skills_dir(&env.distro, &linux_skills))
+    } else {
+        None
+    };
+
+    let mut active_skills = Vec::new();
+    if let Ok(entries) = fs::read_dir(&skills_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let path = entry.path();
+            let (is_link, target) = if let Some(ref link_map) = wsl_skill_links {
+                link_map.get(&name).cloned().unwrap_or((false, String::new()))
+            } else {
+                is_windows_symlink(&path)
+            };
+            active_skills.push(ScannedSkill {
+                name,
+                source_path: path.to_string_lossy().to_string(),
+                is_symlink: is_link,
+                symlink_target: target,
+            });
+        }
+    }
+
+    let mut disabled_skills = Vec::new();
+    if let Ok(entries) = fs::read_dir(&disabled_dir) {
+        for entry in entries.flatten() {
+            disabled_skills.push((
+                entry.file_name().to_string_lossy().to_string(),
+                entry.path().to_string_lossy().to_string(),
+            ));
+        }
+    }
+
+    let mut plugins = Vec::new();
+    if let Ok(entries) = fs::read_dir(&plugins_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let is_auto = auto_synced.contains(&name);
+            let version = read_plugin_version(&path);
+            let enabled = *enabled_map.get(&name).unwrap_or(&true);
+            plugins.push(ScannedPlugin {
+                name,
+                source_path: path.to_string_lossy().to_string(),
+                version,
+                is_auto,
+                enabled,
+            });
+        }
+    }
+
+    ScannedEnvAssets {
+        active_skills,
+        disabled_skills,
+        plugins,
+    }
+}
+
+pub fn build_assets_matrix(
+    config: &AppConfig,
+    manifest: &LibraryManifest,
+    running_map: &HashMap<String, String>,
+) -> AssetsMatrix {
+    let environments = discover_targets(config, running_map);
+    let _leases = acquire_leases_for_distros(
+        environments
+            .iter()
+            .filter(|e| e.kind == "wsl")
+            .map(|e| e.distro.clone()),
+    );
+
     let mut rows_map: BTreeMap<String, AssetMatrixRow> = BTreeMap::new();
 
     // 1. Seed rows from library manifest
     for item in &manifest.items {
-        let windows_only = item.kind == AssetKind::Plugin && item.name == "agy-powertools";
         rows_map.insert(
             item.id.clone(),
             AssetMatrixRow {
@@ -199,7 +620,7 @@ pub fn build_assets_matrix(config: &AppConfig, manifest: &LibraryManifest) -> As
                 origin: item.origin.clone(),
                 version: item.version.clone(),
                 source_path: item.source_path.clone(),
-                windows_only,
+                windows_only: false,
                 cells: HashMap::new(),
             },
         );
@@ -221,8 +642,12 @@ pub fn build_assets_matrix(config: &AppConfig, manifest: &LibraryManifest) -> As
                 rows_map.entry(id.clone()).or_insert_with(|| AssetMatrixRow {
                     id,
                     kind: kind.clone(),
-                    version: if kind == AssetKind::Plugin { read_plugin_version(&path) } else { String::new() },
-                    windows_only: kind == AssetKind::Plugin && name == "agy-powertools",
+                    version: if kind == AssetKind::Plugin {
+                        read_plugin_version(&path)
+                    } else {
+                        String::new()
+                    },
+                    windows_only: false,
                     name,
                     origin: AssetOrigin::Library,
                     source_path: path.to_string_lossy().to_string(),
@@ -232,148 +657,110 @@ pub fn build_assets_matrix(config: &AppConfig, manifest: &LibraryManifest) -> As
         }
     }
 
-    // 3. Inspect every target environment non-invasively
+    // 3. Scan each unique physical config directory once and map to every target referencing it
+    let mut scan_cache: HashMap<String, ScannedEnvAssets> = HashMap::new();
     for env in &environments {
-        let cfg_dir = env_gemini_config_dir(env);
-        let skills_dir = cfg_dir.join("skills");
-        let disabled_dir = cfg_dir.join(".skills-disabled");
-        let plugins_dir = cfg_dir.join("plugins");
-        let enabled_map = read_plugin_enabled_map(&cfg_dir.join("config.json"));
-        let auto_synced = read_auto_synced_plugins(&cfg_dir.join("remote_plugin_sync_state.json"));
+        if !scan_cache.contains_key(&env.config_dir_key) {
+            scan_cache.insert(env.config_dir_key.clone(), scan_env_assets(env));
+        }
+        let scanned = &scan_cache[&env.config_dir_key];
 
-        // Scan active skills (batch-inspect WSL symlinks in one shell call per distro)
-        let wsl_skill_links = if env.kind == "wsl" {
-            let linux_skills = format!("{}/.gemini/config/skills", env.home_dir.trim_end_matches('/'));
-            Some(wsl_inspect_skills_dir(&env.distro, &linux_skills))
-        } else {
-            None
-        };
-        if let Ok(entries) = fs::read_dir(&skills_dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                let path = entry.path();
-                let id = format!("skill:{name}");
-                let (is_link, target) = if let Some(ref link_map) = wsl_skill_links {
-                    link_map.get(&name).cloned().unwrap_or((false, String::new()))
-                } else {
-                    is_windows_symlink(&path)
-                };
-                let managed_by_external = !rows_map
-                    .get(&id)
-                    .map(|r| r.origin == AssetOrigin::Library)
-                    .unwrap_or(false);
-
-                let row = rows_map.entry(id.clone()).or_insert_with(|| AssetMatrixRow {
-                    id,
-                    kind: AssetKind::Skill,
-                    name: name.clone(),
-                    origin: AssetOrigin::External,
-                    version: String::new(),
-                    source_path: path.to_string_lossy().to_string(),
-                    windows_only: false,
-                    cells: HashMap::new(),
-                });
-
-                let mount_mode = if is_link {
-                    MountMode::Symlink
-                } else {
-                    MountMode::Copy
-                };
-                row.cells.insert(
-                    env.key.clone(),
-                    AssetCellState {
-                        enabled: true,
-                        present: true,
-                        disabled_staged: false,
-                        mount_mode,
-                        is_symlink: is_link,
-                        symlink_target: target,
-                        managed_by_external,
-                        blocked_reason: None,
-                    },
-                );
-            }
+        for skill in &scanned.active_skills {
+            let id = format!("skill:{}", skill.name);
+            let managed_by_external = !rows_map
+                .get(&id)
+                .map(|r| r.origin == AssetOrigin::Library)
+                .unwrap_or(false);
+            let row = rows_map.entry(id.clone()).or_insert_with(|| AssetMatrixRow {
+                id,
+                kind: AssetKind::Skill,
+                name: skill.name.clone(),
+                origin: AssetOrigin::External,
+                version: String::new(),
+                source_path: skill.source_path.clone(),
+                windows_only: false,
+                cells: HashMap::new(),
+            });
+            let mount_mode = if skill.is_symlink {
+                MountMode::Symlink
+            } else {
+                MountMode::Copy
+            };
+            row.cells.insert(
+                env.key.clone(),
+                AssetCellState {
+                    enabled: true,
+                    present: true,
+                    disabled_staged: false,
+                    mount_mode,
+                    is_symlink: skill.is_symlink,
+                    symlink_target: skill.symlink_target.clone(),
+                    managed_by_external,
+                    blocked_reason: None,
+                },
+            );
         }
 
-        // Scan staged disabled skills (.skills-disabled)
-        if let Ok(entries) = fs::read_dir(&disabled_dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                let id = format!("skill:{name}");
-                let row = rows_map.entry(id.clone()).or_insert_with(|| AssetMatrixRow {
-                    id,
-                    kind: AssetKind::Skill,
-                    name: name.clone(),
-                    origin: AssetOrigin::External,
-                    version: String::new(),
-                    source_path: entry.path().to_string_lossy().to_string(),
-                    windows_only: false,
-                    cells: HashMap::new(),
-                });
-                row.cells.entry(env.key.clone()).or_insert(AssetCellState {
-                    enabled: false,
-                    present: false,
-                    disabled_staged: true,
+        for (name, path) in &scanned.disabled_skills {
+            let id = format!("skill:{name}");
+            let row = rows_map.entry(id.clone()).or_insert_with(|| AssetMatrixRow {
+                id,
+                kind: AssetKind::Skill,
+                name: name.clone(),
+                origin: AssetOrigin::External,
+                version: String::new(),
+                source_path: path.clone(),
+                windows_only: false,
+                cells: HashMap::new(),
+            });
+            row.cells.entry(env.key.clone()).or_insert(AssetCellState {
+                enabled: false,
+                present: false,
+                disabled_staged: true,
+                mount_mode: MountMode::Copy,
+                is_symlink: false,
+                symlink_target: String::new(),
+                managed_by_external: row.origin != AssetOrigin::Library,
+                blocked_reason: None,
+            });
+        }
+
+        for plugin in &scanned.plugins {
+            let id = format!("plugin:{}", plugin.name);
+            let row = rows_map.entry(id.clone()).or_insert_with(|| AssetMatrixRow {
+                id,
+                kind: AssetKind::Plugin,
+                name: plugin.name.clone(),
+                origin: if plugin.is_auto {
+                    AssetOrigin::AutoSync
+                } else {
+                    AssetOrigin::External
+                },
+                version: plugin.version.clone(),
+                source_path: plugin.source_path.clone(),
+                windows_only: false,
+                cells: HashMap::new(),
+            });
+            if row.version.is_empty() && !plugin.version.is_empty() {
+                row.version = plugin.version.clone();
+            }
+            row.cells.insert(
+                env.key.clone(),
+                AssetCellState {
+                    enabled: plugin.enabled,
+                    present: true,
+                    disabled_staged: false,
                     mount_mode: MountMode::Copy,
                     is_symlink: false,
                     symlink_target: String::new(),
-                    managed_by_external: row.origin != AssetOrigin::Library,
+                    managed_by_external: row.origin == AssetOrigin::External,
                     blocked_reason: None,
-                });
-            }
-        }
-
-        // Scan plugins
-        if let Ok(entries) = fs::read_dir(&plugins_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_dir() {
-                    continue;
-                }
-                let name = entry.file_name().to_string_lossy().to_string();
-                let id = format!("plugin:{name}");
-                let is_auto = auto_synced.contains(&name);
-                let version = read_plugin_version(&path);
-                let enabled = *enabled_map.get(&name).unwrap_or(&true);
-                let row = rows_map.entry(id.clone()).or_insert_with(|| AssetMatrixRow {
-                    id,
-                    kind: AssetKind::Plugin,
-                    name: name.clone(),
-                    origin: if is_auto {
-                        AssetOrigin::AutoSync
-                    } else {
-                        AssetOrigin::External
-                    },
-                    version: version.clone(),
-                    source_path: path.to_string_lossy().to_string(),
-                    windows_only: name == "agy-powertools",
-                    cells: HashMap::new(),
-                });
-                if row.version.is_empty() && !version.is_empty() {
-                    row.version = version;
-                }
-                row.cells.insert(
-                    env.key.clone(),
-                    AssetCellState {
-                        enabled,
-                        present: true,
-                        disabled_staged: false,
-                        mount_mode: MountMode::Copy,
-                        is_symlink: false,
-                        symlink_target: String::new(),
-                        managed_by_external: row.origin == AssetOrigin::External,
-                        blocked_reason: if row.windows_only && env.kind == "wsl" {
-                            Some("仅作用于 Windows Electron 窗口".to_string())
-                        } else {
-                            None
-                        },
-                    },
-                );
-            }
+                },
+            );
         }
     }
 
-    // 4. Fill missing cells with defaults and apply manifest binding preferences
+    // 4. Fill missing cells with defaults and manifest binding preferences
     let binding_lookup: HashMap<&str, &HashMap<String, EnvBinding>> = manifest
         .items
         .iter()
@@ -382,11 +769,6 @@ pub fn build_assets_matrix(config: &AppConfig, manifest: &LibraryManifest) -> As
 
     for row in rows_map.values_mut() {
         for env in &environments {
-            let blocked_reason = if row.windows_only && env.kind == "wsl" {
-                Some("仅作用于 Windows Electron 窗口".to_string())
-            } else {
-                None
-            };
             let preferred_mode = binding_lookup
                 .get(row.id.as_str())
                 .and_then(|m| m.get(&env.key))
@@ -398,7 +780,7 @@ pub fn build_assets_matrix(config: &AppConfig, manifest: &LibraryManifest) -> As
                         MountMode::Copy
                     }
                 });
-            let cell = row.cells.entry(env.key.clone()).or_insert(AssetCellState {
+            row.cells.entry(env.key.clone()).or_insert(AssetCellState {
                 enabled: false,
                 present: false,
                 disabled_staged: false,
@@ -406,17 +788,15 @@ pub fn build_assets_matrix(config: &AppConfig, manifest: &LibraryManifest) -> As
                 is_symlink: false,
                 symlink_target: String::new(),
                 managed_by_external: row.origin == AssetOrigin::External,
-                blocked_reason: blocked_reason.clone(),
+                blocked_reason: None,
             });
-            if blocked_reason.is_some() {
-                cell.blocked_reason = blocked_reason;
-            }
         }
     }
 
     AssetsMatrix {
         environments,
         rows: rows_map.into_values().collect(),
+        warnings: Vec::new(),
     }
 }
 
@@ -467,107 +847,71 @@ pub fn toggle_skill_in_windows_dir(
     Ok(())
 }
 
-pub fn toggle_asset_env(
-    config: &AppConfig,
-    manifest: &mut LibraryManifest,
-    req: &ToggleAssetRequest,
-) -> Result<AssetsMatrix, String> {
-    let matrix = build_assets_matrix(config, manifest);
-    let row = matrix
-        .rows
-        .iter()
-        .find(|r| r.id == req.asset_id)
-        .ok_or_else(|| format!("未找到资产：{}", req.asset_id))?;
-    let env = matrix
-        .environments
-        .iter()
-        .find(|e| e.key == req.env_key)
-        .ok_or_else(|| format!("未找到目标环境：{}", req.env_key))?;
-
-    if row.windows_only && env.kind == "wsl" && req.enabled {
-        return Err(format!("{} 仅作用于 Windows Electron 窗口，不支持在 WSL 启用", row.name));
-    }
-
-    let mode = req
-        .mount_mode
-        .clone()
-        .unwrap_or_else(|| {
-            if env.kind == "wsl" && row.kind == AssetKind::Skill {
-                config.default_wsl_mount_mode.clone()
-            } else {
-                MountMode::Copy
-            }
-        });
-
+fn copy_plugin_into_target(
+    env: &EnvTarget,
+    plugin_name: &str,
+    source_path: &str,
+) -> Result<(), String> {
     let cfg_dir = env_gemini_config_dir(env);
-    let source_path = PathBuf::from(&row.source_path);
-
-    match row.kind {
-        AssetKind::Skill => {
-            if env.kind == "wsl" {
-                let linux_skills = format!("{}/.gemini/config/skills", env.home_dir.trim_end_matches('/'));
-                let linux_disabled = format!("{}/.gemini/config/.skills-disabled", env.home_dir.trim_end_matches('/'));
-                let active_linux = format!("{linux_skills}/{}", row.name);
-                let staged_linux = format!("{linux_disabled}/{}", row.name);
-
-                if req.enabled {
-                    let (exists, is_link, _) = wsl_inspect_dir_entry(&env.distro, &active_linux)?;
-                    if exists && ((mode == MountMode::Symlink) == is_link) {
-                        // Already matches requested state
-                    } else if mode == MountMode::Symlink {
-                        let win_src = windows_to_wsl_path(&row.source_path)
-                            .ok_or_else(|| "无法将源路径转换为 WSL /mnt/ 路径".to_string())?;
-                        wsl_create_symlink(&env.distro, &win_src, &active_linux)?;
-                    } else {
-                        let (has_staged, _, _) = wsl_inspect_dir_entry(&env.distro, &staged_linux)?;
-                        if has_staged {
-                            wsl_move_path(&env.distro, &staged_linux, &active_linux)?;
-                        } else {
-                            let win_src = windows_to_wsl_path(&row.source_path)
-                                .ok_or_else(|| "无法将源路径转换为 WSL /mnt/ 路径".to_string())?;
-                            wsl_copy_dir(&env.distro, &win_src, &active_linux)?;
-                        }
-                    }
-                } else {
-                    let (exists, is_link, _) = wsl_inspect_dir_entry(&env.distro, &active_linux)?;
-                    if exists {
-                        if is_link {
-                            wsl_unlink(&env.distro, &active_linux)?;
-                        } else {
-                            wsl_move_path(&env.distro, &active_linux, &staged_linux)?;
-                        }
-                    }
-                }
-            } else {
-                toggle_skill_in_windows_dir(&cfg_dir, &row.name, &source_path, req.enabled)?;
-            }
-        }
-        AssetKind::Plugin => {
-            let target_plugin_dir = cfg_dir.join("plugins").join(&row.name);
-            if req.enabled && row.origin != AssetOrigin::AutoSync && !target_plugin_dir.exists() {
-                if source_path.exists() {
-                    copy_dir_recursive(&source_path, &target_plugin_dir)?;
-                }
-            }
-            update_plugin_enabled_in_config(&cfg_dir.join("config.json"), &row.name, req.enabled)?;
+    let target_plugin_dir = cfg_dir.join("plugins").join(plugin_name);
+    if target_plugin_dir.exists() {
+        return Ok(());
+    }
+    let src = Path::new(source_path);
+    if !src.exists() {
+        return Ok(());
+    }
+    if env.kind == "wsl" {
+        if let Some(wsl_src) = windows_to_wsl_path(source_path) {
+            let linux_dst = format!(
+                "{}/.gemini/config/plugins/{}",
+                env.home_dir.trim_end_matches('/'),
+                plugin_name
+            );
+            return wsl_copy_dir(&env.distro, &wsl_src, &linux_dst);
         }
     }
+    copy_dir_recursive(src, &target_plugin_dir)
+}
 
-    // Persist preference in library manifest
+fn check_powertools_wsl_warning(env: &EnvTarget) -> Option<String> {
+    if env.kind != "wsl" {
+        return None;
+    }
+    match wsl_check_node_version(&env.distro) {
+        None => Some(format!(
+            "WSL {} 未在 /usr/local/bin、/usr/bin 或 /bin 检测到 node；agy-powertools 需 Node.js >= 22.13 才能正常挂载",
+            env.distro
+        )),
+        Some((major, minor, raw)) if (major, minor) < (22, 13) => Some(format!(
+            "WSL {} 当前 Node.js 版本为 {}，agy-powertools 需要 >= 22.13",
+            env.distro, raw
+        )),
+        Some(_) => None,
+    }
+}
+
+fn apply_manifest_binding(
+    manifest: &mut LibraryManifest,
+    row: &AssetMatrixRow,
+    env_key: &str,
+    enabled: bool,
+    mode: MountMode,
+) {
     if let Some(item) = manifest.items.iter_mut().find(|i| i.id == row.id) {
         item.env_bindings.insert(
-            env.key.clone(),
+            env_key.to_string(),
             EnvBinding {
-                enabled: req.enabled,
+                enabled,
                 mount_mode: mode,
             },
         );
     } else {
         let mut bindings = HashMap::new();
         bindings.insert(
-            env.key.clone(),
+            env_key.to_string(),
             EnvBinding {
-                enabled: req.enabled,
+                enabled,
                 mount_mode: mode,
             },
         );
@@ -581,17 +925,237 @@ pub fn toggle_asset_env(
             env_bindings: bindings,
         });
     }
-    save_library_manifest(&config.library_root, manifest)?;
+}
 
-    Ok(build_assets_matrix(config, manifest))
+pub fn toggle_asset_env(
+    config: &AppConfig,
+    manifest: &mut LibraryManifest,
+    running_map: &HashMap<String, String>,
+    req: &ToggleAssetRequest,
+) -> Result<AssetsMatrix, String> {
+    let batch_req = BatchToggleAssetsRequest {
+        env_key: req.env_key.clone(),
+        asset_ids: vec![req.asset_id.clone()],
+        enabled: req.enabled,
+        mount_mode: req.mount_mode.clone(),
+    };
+    batch_toggle_assets(config, manifest, running_map, &batch_req)
+}
+
+pub fn batch_toggle_assets(
+    config: &AppConfig,
+    manifest: &mut LibraryManifest,
+    running_map: &HashMap<String, String>,
+    req: &BatchToggleAssetsRequest,
+) -> Result<AssetsMatrix, String> {
+    let matrix = build_assets_matrix(config, manifest, running_map);
+    let env = matrix
+        .environments
+        .iter()
+        .find(|e| e.key == req.env_key)
+        .ok_or_else(|| format!("未找到目标：{}" , req.env_key))?;
+    let _lease = if env.kind == "wsl" {
+        Some(acquire_wsl_lease(&env.distro))
+    } else {
+        None
+    };
+
+    let cfg_dir = env_gemini_config_dir(env);
+    let mut wsl_skill_ops: Vec<WslSkillBatchOp> = Vec::new();
+    let mut plugin_updates: Vec<(String, bool)> = Vec::new();
+    let mut touched_rows: Vec<(AssetMatrixRow, MountMode)> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+
+    for asset_id in &req.asset_ids {
+        let Some(row) = matrix.rows.iter().find(|r| r.id == *asset_id) else {
+            continue;
+        };
+        let mode = req
+            .mount_mode
+            .clone()
+            .or_else(|| row.cells.get(&env.key).map(|c| c.mount_mode.clone()))
+            .unwrap_or_else(|| {
+                if env.kind == "wsl" && row.kind == AssetKind::Skill {
+                    config.default_wsl_mount_mode.clone()
+                } else {
+                    MountMode::Copy
+                }
+            });
+
+        match row.kind {
+            AssetKind::Skill => {
+                if env.kind == "wsl" {
+                    let src_wsl = if req.enabled {
+                        windows_to_wsl_path(&row.source_path)
+                    } else {
+                        None
+                    };
+                    if req.enabled && mode == MountMode::Symlink && src_wsl.is_none() {
+                        warnings.push(format!(
+                            "Skill {} 源路径不在 Windows 盘符下，无法创建 /mnt/ 软链",
+                            row.name
+                        ));
+                        continue;
+                    }
+                    wsl_skill_ops.push(WslSkillBatchOp {
+                        name: row.name.clone(),
+                        enabled: req.enabled,
+                        mode: mode.clone(),
+                        src_wsl_path: src_wsl,
+                    });
+                } else {
+                    toggle_skill_in_windows_dir(
+                        &cfg_dir,
+                        &row.name,
+                        Path::new(&row.source_path),
+                        req.enabled,
+                    )?;
+                }
+            }
+            AssetKind::Plugin => {
+                if req.enabled {
+                    if row.origin != AssetOrigin::AutoSync {
+                        copy_plugin_into_target(env, &row.name, &row.source_path)?;
+                    }
+                    if row.name == "agy-powertools" {
+                        if let Some(w) = check_powertools_wsl_warning(env) {
+                            warnings.push(w);
+                        }
+                    }
+                }
+                plugin_updates.push((row.name.clone(), req.enabled));
+            }
+        }
+        touched_rows.push((row.clone(), mode));
+    }
+
+    if env.kind == "wsl" && !wsl_skill_ops.is_empty() {
+        let linux_skills = format!("{}/.gemini/config/skills", env.home_dir.trim_end_matches('/'));
+        let linux_disabled = format!(
+            "{}/.gemini/config/.skills-disabled",
+            env.home_dir.trim_end_matches('/')
+        );
+        wsl_batch_toggle_skills(&env.distro, &linux_skills, &linux_disabled, &wsl_skill_ops)?;
+    }
+
+    if !plugin_updates.is_empty() {
+        update_plugins_enabled_in_config(&cfg_dir.join("config.json"), &plugin_updates)?;
+    }
+
+    if !touched_rows.is_empty() {
+        for (row, mode) in &touched_rows {
+            apply_manifest_binding(manifest, row, &env.key, req.enabled, mode.clone());
+        }
+        save_library_manifest(&config.library_root, manifest)?;
+    }
+
+    let mut next_matrix = build_assets_matrix(config, manifest, running_map);
+    next_matrix.warnings = warnings;
+    Ok(next_matrix)
+}
+
+pub fn sync_target_assets(
+    config: &AppConfig,
+    manifest: &mut LibraryManifest,
+    running_map: &HashMap<String, String>,
+    req: &SyncTargetAssetsRequest,
+) -> Result<AssetsMatrix, String> {
+    if req.source_env_key == req.target_env_key {
+        return Ok(build_assets_matrix(config, manifest, running_map));
+    }
+    let matrix = build_assets_matrix(config, manifest, running_map);
+    let src_env = matrix
+        .environments
+        .iter()
+        .find(|e| e.key == req.source_env_key)
+        .ok_or_else(|| format!("未找到源目标：{}", req.source_env_key))?;
+    let dst_env = matrix
+        .environments
+        .iter()
+        .find(|e| e.key == req.target_env_key)
+        .ok_or_else(|| format!("未找到目标：{}", req.target_env_key))?;
+
+    let _leases = acquire_leases_for_distros([
+        if src_env.kind == "wsl" {
+            src_env.distro.clone()
+        } else {
+            String::new()
+        },
+        if dst_env.kind == "wsl" {
+            dst_env.distro.clone()
+        } else {
+            String::new()
+        },
+    ]);
+
+    let mut enable_symlink_ids = Vec::new();
+    let mut enable_copy_ids = Vec::new();
+    let mut disable_ids = Vec::new();
+
+    for row in &matrix.rows {
+        if let Some(ref kind_filter) = req.kind_filter {
+            if row.kind != *kind_filter {
+                continue;
+            }
+        }
+        let Some(src_cell) = row.cells.get(&src_env.key) else {
+            continue;
+        };
+        let dst_enabled = row.cells.get(&dst_env.key).map(|c| c.enabled).unwrap_or(false);
+        if src_cell.enabled == dst_enabled {
+            continue;
+        }
+        if src_cell.enabled {
+            let mode = if dst_env.kind == "wsl" && row.kind == AssetKind::Skill {
+                config.default_wsl_mount_mode.clone()
+            } else {
+                MountMode::Copy
+            };
+            if mode == MountMode::Symlink {
+                enable_symlink_ids.push(row.id.clone());
+            } else {
+                enable_copy_ids.push(row.id.clone());
+            }
+        } else {
+            disable_ids.push(row.id.clone());
+        }
+    }
+
+    let mut warnings = Vec::new();
+    for (ids, enabled, mode) in [
+        (enable_symlink_ids, true, Some(MountMode::Symlink)),
+        (enable_copy_ids, true, Some(MountMode::Copy)),
+        (disable_ids, false, None),
+    ] {
+        if ids.is_empty() {
+            continue;
+        }
+        let res = batch_toggle_assets(
+            config,
+            manifest,
+            running_map,
+            &BatchToggleAssetsRequest {
+                env_key: req.target_env_key.clone(),
+                asset_ids: ids,
+                enabled,
+                mount_mode: mode,
+            },
+        )?;
+        warnings.extend(res.warnings);
+    }
+
+    let mut final_matrix = build_assets_matrix(config, manifest, running_map);
+    final_matrix.warnings = warnings;
+    Ok(final_matrix)
 }
 
 pub fn ingest_asset_to_library(
     config: &AppConfig,
     manifest: &mut LibraryManifest,
+    running_map: &HashMap<String, String>,
     asset_id: &str,
 ) -> Result<AssetsMatrix, String> {
-    let matrix = build_assets_matrix(config, manifest);
+    let matrix = build_assets_matrix(config, manifest, running_map);
     let row = matrix
         .rows
         .iter()
@@ -623,7 +1187,7 @@ pub fn ingest_asset_to_library(
     }
     save_library_manifest(&config.library_root, manifest)?;
 
-    Ok(build_assets_matrix(config, manifest))
+    Ok(build_assets_matrix(config, manifest, running_map))
 }
 
 #[cfg(test)]
@@ -642,11 +1206,18 @@ mod tests {
         .unwrap();
 
         update_plugin_enabled_in_config(&cfg_path, "github", false).unwrap();
+        update_plugins_enabled_in_config(
+            &cfg_path,
+            &[("alpha".into(), true), ("beta".into(), false)],
+        )
+        .unwrap();
         let raw = fs::read_to_string(&cfg_path).unwrap();
         let val: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(val["theme"], "dark");
         assert_eq!(val["plugins"]["other"]["custom"], 42);
         assert_eq!(val["plugins"]["github"]["enabled"], false);
+        assert_eq!(val["plugins"]["alpha"]["enabled"], true);
+        assert_eq!(val["plugins"]["beta"]["enabled"], false);
         let _ = fs::remove_dir_all(&tmp);
     }
 

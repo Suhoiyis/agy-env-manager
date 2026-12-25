@@ -1,6 +1,10 @@
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum EnvPolicy {
     #[serde(rename = "auto-follow")]
@@ -56,7 +60,13 @@ pub struct InstanceProfile {
     pub last_seen_distro: String,
     pub isolate_home: bool,
     pub isolate_user_profile: bool,
+    #[serde(default = "default_true")]
+    pub isolate_config: bool,
+    #[serde(default = "default_true")]
+    pub isolate_conversations: bool,
     pub home_dir: String,
+    #[serde(default)]
+    pub wsl_home_dir: String,
     pub icon_path: String,
     pub created_at: String,
 }
@@ -93,6 +103,12 @@ pub struct AppConfig {
     pub library_root: String,
     pub default_wsl_mount_mode: MountMode,
     pub poll_interval_seconds: u64,
+    #[serde(default = "default_true")]
+    pub default_isolate_config: bool,
+    #[serde(default = "default_true")]
+    pub default_isolate_conversations: bool,
+    #[serde(default = "default_true")]
+    pub default_isolate_user_profile: bool,
     pub instances: Vec<InstanceProfile>,
 }
 
@@ -104,6 +120,9 @@ pub struct AppSettingsPatch {
     pub library_root: Option<String>,
     pub default_wsl_mount_mode: Option<MountMode>,
     pub poll_interval_seconds: Option<u64>,
+    pub default_isolate_config: Option<bool>,
+    pub default_isolate_conversations: Option<bool>,
+    pub default_isolate_user_profile: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -166,8 +185,15 @@ pub struct EnvTarget {
     pub key: String,
     pub label: String,
     pub kind: String,
+    pub target_type: String,
+    pub instance_id: Option<String>,
     pub distro: String,
     pub home_dir: String,
+    pub isolated: bool,
+    pub running: bool,
+    pub config_dir_key: String,
+    pub shared_with: Vec<String>,
+    pub config_path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,6 +227,8 @@ pub struct AssetMatrixRow {
 pub struct AssetsMatrix {
     pub environments: Vec<EnvTarget>,
     pub rows: Vec<AssetMatrixRow>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -210,6 +238,23 @@ pub struct ToggleAssetRequest {
     pub env_key: String,
     pub enabled: bool,
     pub mount_mode: Option<MountMode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchToggleAssetsRequest {
+    pub env_key: String,
+    pub asset_ids: Vec<String>,
+    pub enabled: bool,
+    pub mount_mode: Option<MountMode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncTargetAssetsRequest {
+    pub source_env_key: String,
+    pub target_env_key: String,
+    pub kind_filter: Option<AssetKind>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

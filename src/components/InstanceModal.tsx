@@ -4,10 +4,17 @@ import type { EnvPolicy, InstanceProfile } from '../types/models';
 import { pickDirectory } from '../api/bridge';
 import { SegmentedControl } from './SegmentedControl';
 
+export interface DefaultIsolationPrefs {
+  isolateConfig: boolean;
+  isolateConversations: boolean;
+  isolateUserProfile: boolean;
+}
+
 interface InstanceModalProps {
   existing: InstanceProfile | null;
   wslDistros: string[];
   profilesRoot: string;
+  defaultIsolation: DefaultIsolationPrefs;
   onClose: () => void;
   onSave: (profile: InstanceProfile) => Promise<void>;
 }
@@ -16,6 +23,7 @@ export function InstanceModal({
   existing,
   wslDistros,
   profilesRoot,
+  defaultIsolation,
   onClose,
   onSave,
 }: InstanceModalProps) {
@@ -29,11 +37,22 @@ export function InstanceModal({
   const [userDataDir, setUserDataDir] = useState(defaultUd);
   const [showAdvanced, setShowAdvanced] = useState(Boolean(existing?.isolateHome));
   const [isolateHome, setIsolateHome] = useState(existing?.isolateHome ?? false);
+  const [isolateConfig, setIsolateConfig] = useState(
+    existing?.isolateConfig ?? defaultIsolation.isolateConfig,
+  );
+  const [isolateConversations, setIsolateConversations] = useState(
+    existing?.isolateConversations ?? defaultIsolation.isolateConversations,
+  );
   const [homeDir, setHomeDir] = useState(existing?.homeDir || `${defaultUd}\\Home`);
-  const [isolateUserProfile, setIsolateUserProfile] = useState(existing?.isolateUserProfile ?? false);
+  const [wslHomeDir, setWslHomeDir] = useState(existing?.wslHomeDir ?? '');
+  const [isolateUserProfile, setIsolateUserProfile] = useState(
+    existing?.isolateUserProfile ?? defaultIsolation.isolateUserProfile,
+  );
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const isWsl = preferredDistro.trim().length > 0;
+  const needsIsolatedDir = isolateHome && (isolateConfig || isolateConversations);
   const distroOptions = [...wslDistros];
   if (preferredDistro && !distroOptions.includes(preferredDistro)) {
     distroOptions.push(preferredDistro);
@@ -42,6 +61,15 @@ export function InstanceModal({
   async function handleBrowse(setter: (v: string) => void, current: string) {
     const selected = await pickDirectory(current || profilesRoot);
     if (selected) setter(selected);
+  }
+
+  function handleIsolateToggle(checked: boolean) {
+    setIsolateHome(checked);
+    if (checked && !existing) {
+      setIsolateConfig(defaultIsolation.isolateConfig);
+      setIsolateConversations(defaultIsolation.isolateConversations);
+      setIsolateUserProfile(defaultIsolation.isolateUserProfile);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -55,8 +83,8 @@ export function InstanceModal({
       setError('请填写 User Data 目录');
       return;
     }
-    if (isolateHome && !homeDir.trim()) {
-      setError('已开启独立 HOME，请填写隔离 Home 目录');
+    if (needsIsolatedDir && !isWsl && !homeDir.trim()) {
+      setError('已开启 Windows 多开隔离，请填写隔离 Home 目录');
       return;
     }
 
@@ -68,8 +96,14 @@ export function InstanceModal({
       preferredDistro,
       lastSeenDistro: existing?.lastSeenDistro ?? preferredDistro,
       isolateHome,
-      isolateUserProfile: isolateHome ? isolateUserProfile : false,
-      homeDir: isolateHome ? homeDir.trim() : '',
+      isolateConfig,
+      isolateConversations,
+      isolateUserProfile:
+        isolateHome && !isWsl && isolateConfig && isolateConversations
+          ? isolateUserProfile
+          : false,
+      homeDir: needsIsolatedDir && !isWsl ? homeDir.trim() : '',
+      wslHomeDir: needsIsolatedDir && isWsl ? wslHomeDir.trim() : '',
       iconPath: existing?.iconPath ?? '',
       createdAt: existing?.createdAt ?? '',
     };
@@ -106,7 +140,7 @@ export function InstanceModal({
               className="field-input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="例如：WSL-Ubuntu"
+              placeholder="例如：WSL-Ubuntu-1"
               autoFocus
             />
           </div>
@@ -167,7 +201,7 @@ export function InstanceModal({
               className="text-btn accent"
               onClick={() => setShowAdvanced((v) => !v)}
             >
-              {showAdvanced ? '收起高级选项' : '同环境多开（独立 HOME 隔离）'}
+              {showAdvanced ? '收起高级选项' : '同环境多开（自定义隔离项）'}
             </button>
             {showAdvanced && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginTop: 10 }}>
@@ -175,44 +209,92 @@ export function InstanceModal({
                   <input
                     type="checkbox"
                     checked={isolateHome}
-                    onChange={(e) => setIsolateHome(e.target.checked)}
+                    onChange={(e) => handleIsolateToggle(e.target.checked)}
                   />
                   <span>
-                    启用独立 HOME 目录
+                    启用多开隔离
                     <br />
-                    <span className="hint-line">默认关闭；仅在同一环境需要多开独立插件或配置时启用。</span>
+                    <span className="hint-line">
+                      {isWsl
+                        ? '通过 WSLENV 透传对应目录环境变量，不影响发行版 ~/.bashrc 与 ~/.ssh。'
+                        : '同 Windows 环境多开时，按下方勾选项独立隔离对应目录。'}
+                    </span>
                   </span>
                 </label>
 
                 {isolateHome && (
-                  <>
-                    <div className="inline-path">
-                      <input
-                        className="field-input mono"
-                        value={homeDir}
-                        onChange={(e) => setHomeDir(e.target.value)}
-                        placeholder="隔离 Home 目录"
-                      />
-                      <button
-                        type="button"
-                        className="browse-btn"
-                        title="浏览目录"
-                        onClick={() => handleBrowse(setHomeDir, homeDir)}
-                      >
-                        <FolderOpen size={14} />
-                      </button>
-                    </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 20 }}>
                     <label className="check-row">
                       <input
                         type="checkbox"
-                        checked={isolateUserProfile}
-                        onChange={(e) => setIsolateUserProfile(e.target.checked)}
+                        checked={isolateConfig}
+                        onChange={(e) => setIsolateConfig(e.target.checked)}
                       />
-                      <span className="warn-line">
-                        同时隔离 USERPROFILE（谨慎：会影响该实例内 Windows 终端用户目录）
-                      </span>
+                      <span>隔离插件与 Skills 配置（.gemini/config）</span>
                     </label>
-                  </>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={isolateConversations}
+                        onChange={(e) => setIsolateConversations(e.target.checked)}
+                      />
+                      <span>隔离会话记录与产物（.gemini/antigravity）</span>
+                    </label>
+
+                    {!isolateConfig && !isolateConversations && (
+                      <span className="hint-line">
+                        未选择隔离项，仅隔离窗口 User Data（登录态与窗口状态）。
+                      </span>
+                    )}
+
+                    {needsIsolatedDir && isWsl && (
+                      <div className="form-row" style={{ marginTop: 2 }}>
+                        <label className="form-label" htmlFor="inst-wsl-home">
+                          WSL 隔离目录（Linux 路径，可选）
+                        </label>
+                        <input
+                          id="inst-wsl-home"
+                          className="field-input mono"
+                          value={wslHomeDir}
+                          onChange={(e) => setWslHomeDir(e.target.value)}
+                          placeholder="留空自动使用 ~/.agy-instances/<实例ID>"
+                        />
+                      </div>
+                    )}
+
+                    {needsIsolatedDir && !isWsl && (
+                      <>
+                        <div className="inline-path">
+                          <input
+                            className="field-input mono"
+                            value={homeDir}
+                            onChange={(e) => setHomeDir(e.target.value)}
+                            placeholder="Windows 隔离 Home 目录"
+                          />
+                          <button
+                            type="button"
+                            className="browse-btn"
+                            title="浏览目录"
+                            onClick={() => handleBrowse(setHomeDir, homeDir)}
+                          >
+                            <FolderOpen size={14} />
+                          </button>
+                        </div>
+                        {isolateConfig && isolateConversations && (
+                          <label className="check-row">
+                            <input
+                              type="checkbox"
+                              checked={isolateUserProfile}
+                              onChange={(e) => setIsolateUserProfile(e.target.checked)}
+                            />
+                            <span className="warn-line">
+                              同时隔离 USERPROFILE（推荐开启，因 Node os.homedir() 读取 USERPROFILE）
+                            </span>
+                          </label>
+                        )}
+                      </>
+                    )}
+                  </div>
                 )}
               </div>
             )}

@@ -7,7 +7,7 @@ use std::time::UNIX_EPOCH;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
-use crate::assets_library::discover_environments;
+use crate::assets_library::discover_conversation_targets;
 use crate::models::{
     AppConfig, ArtifactFile, ConversationDetail, ConversationSummary, EnvTarget, TranscriptMessage,
 };
@@ -474,7 +474,7 @@ pub fn list_conversations(
     env_filter: Option<&str>,
     query: Option<&str>,
 ) -> Vec<ConversationSummary> {
-    let envs = discover_environments(config);
+    let envs = discover_conversation_targets(config);
     let q = query.unwrap_or("").trim().to_lowercase();
     let mut all = Vec::new();
 
@@ -484,6 +484,11 @@ pub fn list_conversations(
                 continue;
             }
         }
+        let _lease = if env.kind == "wsl" {
+            Some(crate::wsl::acquire_wsl_lease(&env.distro))
+        } else {
+            None
+        };
         let agy_dir = env_antigravity_dir(&env);
         let mut items = read_summaries_from_sqlite(&env, &agy_dir);
         let seen: HashSet<String> = items.iter().map(|i| i.id.clone()).collect();
@@ -508,11 +513,16 @@ pub fn get_conversation_detail(
     env_key: &str,
     conversation_id: &str,
 ) -> Result<ConversationDetail, String> {
-    let envs = discover_environments(config);
+    let envs = discover_conversation_targets(config);
     let env = envs
         .into_iter()
         .find(|e| e.key == env_key)
         .ok_or_else(|| format!("未找到环境：{env_key}"))?;
+    let _lease = if env.kind == "wsl" {
+        Some(crate::wsl::acquire_wsl_lease(&env.distro))
+    } else {
+        None
+    };
     let agy_dir = env_antigravity_dir(&env);
     let brain_dir = agy_dir.join("brain").join(conversation_id);
     if !brain_dir.exists() {
@@ -681,8 +691,15 @@ mod tests {
             key: format!("test-{}", uuid::Uuid::new_v4()),
             label: "Test".into(),
             kind: "windows".into(),
+            target_type: "environment".into(),
+            instance_id: None,
             distro: String::new(),
             home_dir: String::new(),
+            isolated: false,
+            running: false,
+            config_dir_key: "test".into(),
+            shared_with: Vec::new(),
+            config_path: String::new(),
         };
         let rows = read_summaries_from_sqlite(&env, &tmp);
         assert_eq!(rows.len(), 1);
@@ -765,8 +782,15 @@ mod tests {
             key: format!("real-{}", uuid::Uuid::new_v4()),
             label: "Windows".into(),
             kind: "windows".into(),
+            target_type: "environment".into(),
+            instance_id: None,
             distro: String::new(),
             home_dir: String::new(),
+            isolated: false,
+            running: false,
+            config_dir_key: "real".into(),
+            shared_with: Vec::new(),
+            config_path: String::new(),
         };
         let rows = read_summaries_from_sqlite(&env, &tmp);
         assert_eq!(rows.len(), 1);

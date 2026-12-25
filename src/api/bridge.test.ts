@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   adoptInstance,
+  batchToggleAssets,
   getAssetsMatrix,
   getBootstrapState,
   getConversationDetail,
@@ -9,7 +10,9 @@ import {
   resetMockStoreForTests,
   saveInstance,
   syncInstanceEnv,
+  syncTargetAssets,
   toggleAssetEnv,
+  updateSettings,
 } from './bridge';
 
 describe('IPC bridge (preview fallback)', () => {
@@ -33,7 +36,7 @@ describe('IPC bridge (preview fallback)', () => {
     expect(next.managed.length).toBe(3);
   });
 
-  it('rejects duplicate userDataDir and system default HOME isolation', async () => {
+  it('rejects duplicate userDataDir, default Windows HOME, and duplicate WSL isolation dir', async () => {
     await expect(
       saveInstance({
         id: '',
@@ -44,7 +47,10 @@ describe('IPC bridge (preview fallback)', () => {
         lastSeenDistro: '',
         isolateHome: false,
         isolateUserProfile: false,
+        isolateConfig: true,
+        isolateConversations: true,
         homeDir: '',
+        wslHomeDir: '',
         iconPath: '',
         createdAt: '',
       }),
@@ -59,12 +65,62 @@ describe('IPC bridge (preview fallback)', () => {
         preferredDistro: '',
         lastSeenDistro: '',
         isolateHome: true,
-        isolateUserProfile: false,
+        isolateUserProfile: true,
+        isolateConfig: true,
+        isolateConversations: true,
         homeDir: 'C:\\Users\\32188',
+        wslHomeDir: '',
         iconPath: '',
         createdAt: '',
       }),
     ).rejects.toThrow(/系统默认/);
+
+    await saveInstance({
+      id: '',
+      name: 'Ubuntu-1',
+      userDataDir: 'D:\\AGY-Profiles\\U1',
+      envPolicy: 'locked',
+      preferredDistro: 'Ubuntu',
+      lastSeenDistro: 'Ubuntu',
+      isolateHome: true,
+      isolateUserProfile: false,
+      isolateConfig: true,
+      isolateConversations: false,
+      homeDir: '',
+      wslHomeDir: '/home/ikun/.agy-instances/u1',
+      iconPath: '',
+      createdAt: '',
+    });
+
+    await expect(
+      saveInstance({
+        id: '',
+        name: 'Ubuntu-2',
+        userDataDir: 'D:\\AGY-Profiles\\U2',
+        envPolicy: 'locked',
+        preferredDistro: 'Ubuntu',
+        lastSeenDistro: 'Ubuntu',
+        isolateHome: true,
+        isolateUserProfile: false,
+        isolateConfig: true,
+        isolateConversations: true,
+        homeDir: '',
+        wslHomeDir: '/home/ikun/.agy-instances/u1/',
+        iconPath: '',
+        createdAt: '',
+      }),
+    ).rejects.toThrow(/冲突/);
+  });
+
+  it('persists default multi-instance isolation preferences in settings', async () => {
+    const updated = await updateSettings({
+      defaultIsolateConfig: true,
+      defaultIsolateConversations: false,
+      defaultIsolateUserProfile: false,
+    });
+    expect(updated.defaultIsolateConfig).toBe(true);
+    expect(updated.defaultIsolateConversations).toBe(false);
+    expect(updated.defaultIsolateUserProfile).toBe(false);
   });
 
   it('syncs a locked instance that drifted from its preferred distro', async () => {
@@ -77,28 +133,40 @@ describe('IPC bridge (preview fallback)', () => {
     expect(after.profile.preferredDistro).toBe('archlinux');
   });
 
-  it('blocks enabling agy-powertools on WSL and allows ingesting external skills', async () => {
-    await expect(
-      toggleAssetEnv({
-        assetId: 'plugin:agy-powertools',
-        envKey: 'wsl:Ubuntu',
-        enabled: true,
-      }),
-    ).rejects.toThrow(/Windows/);
+  it('allows enabling agy-powertools on WSL and supports batch toggle and target sync', async () => {
+    const enabled = await toggleAssetEnv({
+      assetId: 'plugin:agy-powertools',
+      envKey: 'wsl:Ubuntu',
+      enabled: true,
+    });
+    const pt = enabled.rows.find((r) => r.id === 'plugin:agy-powertools')!;
+    expect(pt.cells['wsl:Ubuntu'].enabled).toBe(true);
 
     const matrix = await ingestAssetToLibrary('skill:agent-browser');
-    const row = matrix.rows.find((r) => r.id === 'skill:agent-browser')!;
-    expect(row.origin).toBe('library');
+    expect(matrix.rows.find((r) => r.id === 'skill:agent-browser')!.origin).toBe('library');
 
-    const toggled = await toggleAssetEnv({
-      assetId: 'skill:academic-humanizer',
+    const batched = await batchToggleAssets({
       envKey: 'wsl:Ubuntu',
+      assetIds: ['skill:academic-humanizer', 'skill:agent-browser'],
       enabled: false,
       mountMode: 'copy',
     });
-    const academic = toggled.rows.find((r) => r.id === 'skill:academic-humanizer')!;
-    expect(academic.cells['wsl:Ubuntu'].enabled).toBe(false);
-    expect(academic.cells['wsl:Ubuntu'].disabledStaged).toBe(true);
+    expect(
+      batched.rows.find((r) => r.id === 'skill:academic-humanizer')!.cells['wsl:Ubuntu'].enabled,
+    ).toBe(false);
+
+    const synced = await syncTargetAssets({
+      sourceEnvKey: 'windows',
+      targetEnvKey: 'inst:a1b2c3d4',
+      kindFilter: 'skill',
+    });
+    expect(
+      synced.rows.find((r) => r.id === 'skill:academic-humanizer')!.cells['inst:a1b2c3d4'].enabled,
+    ).toBe(true);
+    // Shared physical config updates peer instance in sync
+    expect(
+      synced.rows.find((r) => r.id === 'skill:academic-humanizer')!.cells['inst:e5f6g7h8'].enabled,
+    ).toBe(true);
   });
 
   it('filters conversations by env and query and loads detail', async () => {
@@ -110,6 +178,7 @@ describe('IPC bridge (preview fallback)', () => {
     expect(detail.messages.length).toBeGreaterThan(0);
     expect(detail.artifacts.length).toBe(1);
     const matrix = await getAssetsMatrix();
-    expect(matrix.environments.length).toBe(3);
+    expect(matrix.environments.length).toBe(4);
+    expect(matrix.environments[0].targetType).toBe('instance');
   });
 });

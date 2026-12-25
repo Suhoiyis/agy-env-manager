@@ -12,7 +12,10 @@ export interface InstanceProfile {
   lastSeenDistro: string;
   isolateHome: boolean;
   isolateUserProfile: boolean;
+  isolateConfig: boolean;
+  isolateConversations: boolean;
   homeDir: string;
+  wslHomeDir: string;
   iconPath: string;
   createdAt: string;
 }
@@ -43,6 +46,9 @@ export interface AppConfig {
   libraryRoot: string;
   defaultWslMountMode: MountMode;
   pollIntervalSeconds: number;
+  defaultIsolateConfig: boolean;
+  defaultIsolateConversations: boolean;
+  defaultIsolateUserProfile: boolean;
   instances: InstanceProfile[];
 }
 
@@ -52,6 +58,9 @@ export interface AppSettingsPatch {
   libraryRoot?: string;
   defaultWslMountMode?: MountMode;
   pollIntervalSeconds?: number;
+  defaultIsolateConfig?: boolean;
+  defaultIsolateConversations?: boolean;
+  defaultIsolateUserProfile?: boolean;
 }
 
 export interface InstancesSnapshot {
@@ -73,8 +82,15 @@ export interface EnvTarget {
   key: string;
   label: string;
   kind: 'windows' | 'wsl' | 'isolated-home';
+  targetType: 'instance' | 'environment';
+  instanceId: string | null;
   distro: string;
   homeDir: string;
+  isolated: boolean;
+  running: boolean;
+  configDirKey: string;
+  sharedWith: string[];
+  configPath: string;
 }
 
 export interface AssetCellState {
@@ -102,6 +118,7 @@ export interface AssetMatrixRow {
 export interface AssetsMatrix {
   environments: EnvTarget[];
   rows: AssetMatrixRow[];
+  warnings: string[];
 }
 
 export interface ConversationSummary {
@@ -150,6 +167,19 @@ export interface ToggleAssetRequest {
   envKey: string;
   enabled: boolean;
   mountMode?: MountMode;
+}
+
+export interface BatchToggleAssetsRequest {
+  envKey: string;
+  assetIds: string[];
+  enabled: boolean;
+  mountMode?: MountMode;
+}
+
+export interface SyncTargetAssetsRequest {
+  sourceEnvKey: string;
+  targetEnvKey: string;
+  kindFilter?: AssetKind;
 }
 
 export interface BundleResult {

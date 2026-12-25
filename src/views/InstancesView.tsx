@@ -19,12 +19,13 @@ import type {
 import { pickDirectory } from '../api/bridge';
 import { EnvBadge } from '../components/EnvBadge';
 import { SegmentedControl } from '../components/SegmentedControl';
-import { InstanceModal } from '../components/InstanceModal';
+import { InstanceModal, type DefaultIsolationPrefs } from '../components/InstanceModal';
 import { DeleteInstanceModal } from '../components/DeleteInstanceModal';
 
 interface InstancesViewProps {
   snapshot: InstancesSnapshot;
   profilesRoot: string;
+  defaultIsolation: DefaultIsolationPrefs;
   onSaveProfile: (profile: InstanceProfile) => Promise<void>;
   onDeleteProfile: (instanceId: string, deleteData: boolean) => Promise<void>;
   onAdopt: (running: RunningInstance) => Promise<void>;
@@ -51,7 +52,12 @@ function InlineInstanceEditor({
   const [envPolicy, setEnvPolicy] = useState<EnvPolicy>(profile.envPolicy);
   const [userDataDir, setUserDataDir] = useState(profile.userDataDir);
   const [isolateHome, setIsolateHome] = useState(profile.isolateHome);
+  const [isolateConfig, setIsolateConfig] = useState(profile.isolateConfig ?? true);
+  const [isolateConversations, setIsolateConversations] = useState(
+    profile.isolateConversations ?? true,
+  );
   const [homeDir, setHomeDir] = useState(profile.homeDir || `${profile.userDataDir}\\Home`);
+  const [wslHomeDir, setWslHomeDir] = useState(profile.wslHomeDir || '');
   const [isolateUserProfile, setIsolateUserProfile] = useState(profile.isolateUserProfile);
   const [saving, setSaving] = useState(false);
 
@@ -61,10 +67,15 @@ function InlineInstanceEditor({
     setEnvPolicy(profile.envPolicy);
     setUserDataDir(profile.userDataDir);
     setIsolateHome(profile.isolateHome);
+    setIsolateConfig(profile.isolateConfig ?? true);
+    setIsolateConversations(profile.isolateConversations ?? true);
     setHomeDir(profile.homeDir || `${profile.userDataDir}\\Home`);
+    setWslHomeDir(profile.wslHomeDir || '');
     setIsolateUserProfile(profile.isolateUserProfile);
   }, [profile]);
 
+  const isWsl = preferredDistro.trim().length > 0;
+  const needsIsolatedDir = isolateHome && (isolateConfig || isolateConversations);
   const distroOptions = [...wslDistros];
   if (preferredDistro && !distroOptions.includes(preferredDistro)) {
     distroOptions.push(preferredDistro);
@@ -80,8 +91,14 @@ function InlineInstanceEditor({
         envPolicy,
         userDataDir: userDataDir.trim(),
         isolateHome,
-        homeDir: isolateHome ? homeDir.trim() : '',
-        isolateUserProfile: isolateHome ? isolateUserProfile : false,
+        isolateConfig,
+        isolateConversations,
+        homeDir: needsIsolatedDir && !isWsl ? homeDir.trim() : '',
+        wslHomeDir: needsIsolatedDir && isWsl ? wslHomeDir.trim() : '',
+        isolateUserProfile:
+          isolateHome && !isWsl && isolateConfig && isolateConversations
+            ? isolateUserProfile
+            : false,
       });
     } finally {
       setSaving(false);
@@ -147,38 +164,78 @@ function InlineInstanceEditor({
               checked={isolateHome}
               onChange={(e) => setIsolateHome(e.target.checked)}
             />
-            <span>启用独立 HOME（仅同环境多开时开启）</span>
+            <span>启用多开隔离（可自选下方隔离项）</span>
           </label>
           {isolateHome && (
-            <>
-              <div className="inline-path">
-                <input
-                  className="field-input mono"
-                  value={homeDir}
-                  onChange={(e) => setHomeDir(e.target.value)}
-                  placeholder="隔离 Home 目录"
-                />
-                <button
-                  type="button"
-                  className="browse-btn"
-                  title="浏览目录"
-                  onClick={async () => {
-                    const p = await pickDirectory(homeDir || profilesRoot);
-                    if (p) setHomeDir(p);
-                  }}
-                >
-                  <FolderOpen size={14} />
-                </button>
-              </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 20 }}>
               <label className="check-row">
                 <input
                   type="checkbox"
-                  checked={isolateUserProfile}
-                  onChange={(e) => setIsolateUserProfile(e.target.checked)}
+                  checked={isolateConfig}
+                  onChange={(e) => setIsolateConfig(e.target.checked)}
                 />
-                <span className="warn-line">同时隔离 USERPROFILE（谨慎）</span>
+                <span>隔离插件与 Skills 配置（.gemini/config）</span>
               </label>
-            </>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={isolateConversations}
+                  onChange={(e) => setIsolateConversations(e.target.checked)}
+                />
+                <span>隔离会话记录与产物（.gemini/antigravity）</span>
+              </label>
+              {!isolateConfig && !isolateConversations && (
+                <span className="hint-line">
+                  未选择隔离项，仅隔离窗口 User Data（登录态与窗口状态）。
+                </span>
+              )}
+              {needsIsolatedDir && isWsl && (
+                <>
+                  <input
+                    className="field-input mono"
+                    value={wslHomeDir}
+                    onChange={(e) => setWslHomeDir(e.target.value)}
+                    placeholder="留空自动使用 ~/.agy-instances/<实例ID>"
+                  />
+                  <span className="hint-line">
+                    通过 WSLENV 透传对应环境变量，不改动发行版 ~/.bashrc 与 ~/.ssh。
+                  </span>
+                </>
+              )}
+              {needsIsolatedDir && !isWsl && (
+                <>
+                  <div className="inline-path">
+                    <input
+                      className="field-input mono"
+                      value={homeDir}
+                      onChange={(e) => setHomeDir(e.target.value)}
+                      placeholder="Windows 隔离 Home 目录"
+                    />
+                    <button
+                      type="button"
+                      className="browse-btn"
+                      title="浏览目录"
+                      onClick={async () => {
+                        const p = await pickDirectory(homeDir || profilesRoot);
+                        if (p) setHomeDir(p);
+                      }}
+                    >
+                      <FolderOpen size={14} />
+                    </button>
+                  </div>
+                  {isolateConfig && isolateConversations && (
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={isolateUserProfile}
+                        onChange={(e) => setIsolateUserProfile(e.target.checked)}
+                      />
+                      <span className="warn-line">同时隔离 USERPROFILE（推荐）</span>
+                    </label>
+                  )}
+                </>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -198,6 +255,7 @@ function InlineInstanceEditor({
 export function InstancesView({
   snapshot,
   profilesRoot,
+  defaultIsolation,
   onSaveProfile,
   onDeleteProfile,
   onAdopt,
@@ -456,6 +514,7 @@ export function InstancesView({
           existing={null}
           wslDistros={snapshot.wslDistros}
           profilesRoot={profilesRoot}
+          defaultIsolation={defaultIsolation}
           onClose={() => setCreateOpen(false)}
           onSave={onSaveProfile}
         />

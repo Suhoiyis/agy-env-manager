@@ -30,7 +30,10 @@ export function createInitialMockStore(): MockStore {
     lastSeenDistro: 'archlinux',
     isolateHome: false,
     isolateUserProfile: false,
+    isolateConfig: true,
+    isolateConversations: true,
     homeDir: '',
+    wslHomeDir: '',
     iconPath: '',
     createdAt: '2026-12-24T10:15:00+08:00',
   };
@@ -44,15 +47,71 @@ export function createInitialMockStore(): MockStore {
     lastSeenDistro: 'Ubuntu',
     isolateHome: false,
     isolateUserProfile: false,
+    isolateConfig: true,
+    isolateConversations: true,
     homeDir: '',
+    wslHomeDir: '',
     iconPath: '',
     createdAt: '2026-12-24T11:30:00+08:00',
   };
 
   const environments: EnvTarget[] = [
-    { key: 'windows', label: 'Windows', kind: 'windows', distro: '', homeDir: 'C:\\Users\\32188' },
-    { key: 'wsl:Ubuntu', label: 'Ubuntu', kind: 'wsl', distro: 'Ubuntu', homeDir: '/home/ikun' },
-    { key: 'wsl:archlinux', label: 'archlinux', kind: 'wsl', distro: 'archlinux', homeDir: '/home/yua' },
+    {
+      key: 'inst:a1b2c3d4',
+      label: 'WSL-Arch',
+      kind: 'wsl',
+      targetType: 'instance',
+      instanceId: 'a1b2c3d4',
+      distro: 'archlinux',
+      homeDir: '/home/yua',
+      isolated: false,
+      running: true,
+      configDirKey: 'wsl:archlinux:/home/yua/.gemini/config',
+      sharedWith: ['WSL-Ubuntu'],
+      configPath: '\\\\wsl.localhost\\archlinux\\home\\yua\\.gemini\\config',
+    },
+    {
+      key: 'inst:e5f6g7h8',
+      label: 'WSL-Ubuntu',
+      kind: 'wsl',
+      targetType: 'instance',
+      instanceId: 'e5f6g7h8',
+      distro: 'archlinux',
+      homeDir: '/home/yua',
+      isolated: false,
+      running: true,
+      configDirKey: 'wsl:archlinux:/home/yua/.gemini/config',
+      sharedWith: ['WSL-Arch'],
+      configPath: '\\\\wsl.localhost\\archlinux\\home\\yua\\.gemini\\config',
+    },
+    {
+      key: 'windows',
+      label: 'Windows',
+      kind: 'windows',
+      targetType: 'environment',
+      instanceId: null,
+      distro: '',
+      homeDir: 'C:\\Users\\32188',
+      isolated: false,
+      running: false,
+      configDirKey: 'win:c:\\users\\32188\\.gemini\\config',
+      sharedWith: [],
+      configPath: 'C:\\Users\\32188\\.gemini\\config',
+    },
+    {
+      key: 'wsl:Ubuntu',
+      label: 'Ubuntu',
+      kind: 'wsl',
+      targetType: 'environment',
+      instanceId: null,
+      distro: 'Ubuntu',
+      homeDir: '/home/ikun',
+      isolated: false,
+      running: false,
+      configDirKey: 'wsl:ubuntu:/home/ikun/.gemini/config',
+      sharedWith: [],
+      configPath: '\\\\wsl.localhost\\Ubuntu\\home\\ikun\\.gemini\\config',
+    },
   ];
 
   const matrixRows: AssetMatrixRow[] = [
@@ -65,9 +124,10 @@ export function createInitialMockStore(): MockStore {
       sourcePath: 'C:\\Users\\32188\\AppData\\Roaming\\AgyEnvManager\\library\\skills\\academic-humanizer',
       windowsOnly: false,
       cells: {
+        'inst:a1b2c3d4': { enabled: false, present: false, disabledStaged: false, mountMode: 'symlink', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
+        'inst:e5f6g7h8': { enabled: false, present: false, disabledStaged: false, mountMode: 'symlink', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
         windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
         'wsl:Ubuntu': { enabled: true, present: true, disabledStaged: false, mountMode: 'symlink', isSymlink: true, symlinkTarget: '/mnt/c/Users/32188/AppData/Roaming/AgyEnvManager/library/skills/academic-humanizer', managedByExternal: false, blockedReason: null },
-        'wsl:archlinux': { enabled: false, present: false, disabledStaged: false, mountMode: 'symlink', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
       },
     },
     {
@@ -79,9 +139,10 @@ export function createInitialMockStore(): MockStore {
       sourcePath: 'C:\\Users\\32188\\.gemini\\config\\skills\\agent-browser',
       windowsOnly: false,
       cells: {
+        'inst:a1b2c3d4': { enabled: false, present: false, disabledStaged: false, mountMode: 'symlink', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
+        'inst:e5f6g7h8': { enabled: false, present: false, disabledStaged: false, mountMode: 'symlink', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
         windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
-        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'symlink', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
-        'wsl:archlinux': { enabled: false, present: false, disabledStaged: false, mountMode: 'symlink', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
+        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'symlink', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
       },
     },
     {
@@ -93,9 +154,10 @@ export function createInitialMockStore(): MockStore {
       sourcePath: 'C:\\Users\\32188\\AppData\\Roaming\\AgyEnvManager\\library\\skills\\frontend-design',
       windowsOnly: false,
       cells: {
+        'inst:a1b2c3d4': { enabled: true, present: true, disabledStaged: false, mountMode: 'symlink', isSymlink: true, symlinkTarget: '/mnt/c/Users/32188/AppData/Roaming/AgyEnvManager/library/skills/frontend-design', managedByExternal: false, blockedReason: null },
+        'inst:e5f6g7h8': { enabled: true, present: true, disabledStaged: false, mountMode: 'symlink', isSymlink: true, symlinkTarget: '/mnt/c/Users/32188/AppData/Roaming/AgyEnvManager/library/skills/frontend-design', managedByExternal: false, blockedReason: null },
         windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
         'wsl:Ubuntu': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
-        'wsl:archlinux': { enabled: true, present: true, disabledStaged: false, mountMode: 'symlink', isSymlink: true, symlinkTarget: '/mnt/c/Users/32188/AppData/Roaming/AgyEnvManager/library/skills/frontend-design', managedByExternal: false, blockedReason: null },
       },
     },
     {
@@ -105,11 +167,12 @@ export function createInitialMockStore(): MockStore {
       origin: 'external',
       version: '2.20.22',
       sourcePath: 'C:\\Users\\32188\\.gemini\\config\\plugins\\agy-powertools',
-      windowsOnly: true,
+      windowsOnly: false,
       cells: {
+        'inst:a1b2c3d4': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
+        'inst:e5f6g7h8': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
         windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
-        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: '仅作用于 Windows Electron 窗口' },
-        'wsl:archlinux': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: '仅作用于 Windows Electron 窗口' },
+        'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: true, blockedReason: null },
       },
     },
     {
@@ -121,9 +184,10 @@ export function createInitialMockStore(): MockStore {
       sourcePath: 'C:\\Users\\32188\\.gemini\\config\\plugins\\superpowers',
       windowsOnly: false,
       cells: {
+        'inst:a1b2c3d4': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
+        'inst:e5f6g7h8': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
         windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
         'wsl:Ubuntu': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
-        'wsl:archlinux': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
       },
     },
     {
@@ -135,9 +199,10 @@ export function createInitialMockStore(): MockStore {
       sourcePath: 'C:\\Users\\32188\\AppData\\Roaming\\AgyEnvManager\\library\\plugins\\github',
       windowsOnly: false,
       cells: {
+        'inst:a1b2c3d4': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
+        'inst:e5f6g7h8': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
         windows: { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
         'wsl:Ubuntu': { enabled: false, present: false, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
-        'wsl:archlinux': { enabled: true, present: true, disabledStaged: false, mountMode: 'copy', isSymlink: false, symlinkTarget: '', managedByExternal: false, blockedReason: null },
       },
     },
   ];
@@ -172,8 +237,8 @@ export function createInitialMockStore(): MockStore {
 
   const conv3: ConversationSummary = {
     id: '1e16982b-1645-4ba1-aa65-be10dbd5174e',
-    envKey: 'wsl:archlinux',
-    envLabel: 'archlinux',
+    envKey: 'inst:a1b2c3d4',
+    envLabel: 'WSL-Arch',
     title: 'Arch 内核网络桥接与代理转发调试',
     summary: '核实 mirrored networking 模式下 localhost 与宿主机端口映射行为。',
     updatedAt: '2026-12-24T17:05:00+08:00',
@@ -192,6 +257,9 @@ export function createInitialMockStore(): MockStore {
       libraryRoot: 'C:\\Users\\32188\\AppData\\Roaming\\AgyEnvManager\\library',
       defaultWslMountMode: 'symlink',
       pollIntervalSeconds: 3,
+      defaultIsolateConfig: true,
+      defaultIsolateConversations: true,
+      defaultIsolateUserProfile: true,
       instances: [archProfile, ubuntuProfile],
     },
     wslDistros: ['Ubuntu', 'archlinux'],
@@ -314,12 +382,13 @@ export function normalizeMockPath(path: string): string {
 
 export function buildMockMatrix(store: MockStore): AssetsMatrix {
   return {
-    environments: store.environments.map((env) => ({ ...env })),
+    environments: store.environments.map((env) => ({ ...env, sharedWith: [...env.sharedWith] })),
     rows: store.matrixRows.map((row) => ({
       ...row,
       cells: Object.fromEntries(
         Object.entries(row.cells).map(([k, v]) => [k, { ...v }]),
       ),
     })),
+    warnings: [],
   };
 }

@@ -6,6 +6,7 @@ mod models;
 mod tray;
 mod wsl;
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,16 +25,36 @@ use crate::instances::{
     stop_profile,
 };
 use crate::models::{
-    AppConfig, AppSettingsPatch, AssetKind, AssetOrigin, AssetsMatrix, BootstrapState,
-    BundleResult, ConversationDetail, ConversationSummary, EnvPolicy, InstanceProfile,
-    InstancesSnapshot, LibraryManifest, RunningInstance, ToggleAssetRequest,
+    AppConfig, AppSettingsPatch, AssetKind, AssetOrigin, AssetsMatrix, BatchToggleAssetsRequest,
+    BootstrapState, BundleResult, ConversationDetail, ConversationSummary, EnvPolicy,
+    InstanceProfile, InstancesSnapshot, LibraryManifest, RunningInstance, SyncTargetAssetsRequest,
+    ToggleAssetRequest,
 };
 use crate::wsl::normalize_win_path;
 
 pub struct AppState {
     pub config: Arc<Mutex<AppConfig>>,
     pub manifest: Arc<Mutex<LibraryManifest>>,
+    pub running_by_ud: Arc<Mutex<HashMap<String, String>>>,
     pub allow_exit: AtomicBool,
+}
+
+fn update_running_map_from_snapshot(
+    running_arc: &Arc<Mutex<HashMap<String, String>>>,
+    snapshot: &InstancesSnapshot,
+) {
+    let mut map = HashMap::new();
+    for item in &snapshot.managed {
+        if item.running {
+            map.insert(
+                normalize_win_path(&item.profile.user_data_dir),
+                item.live_distro.clone(),
+            );
+        }
+    }
+    if let Ok(mut guard) = running_arc.lock() {
+        *guard = map;
+    }
 }
 
 async fn run_blocking<T, F>(f: F) -> Result<T, String>
@@ -46,13 +67,17 @@ where
         .map_err(|e| format!("后台任务执行失败：{e}"))?
 }
 
-fn refresh_snapshot_with_config(cfg_arc: &Arc<Mutex<AppConfig>>) -> Result<InstancesSnapshot, String> {
+fn refresh_snapshot_with_config(
+    cfg_arc: &Arc<Mutex<AppConfig>>,
+    running_arc: &Arc<Mutex<HashMap<String, String>>>,
+) -> Result<InstancesSnapshot, String> {
     let (running, distros, wsl_err) = collect_live_environment();
     let (snapshot, dirty_cfg) = {
         let mut cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
         let (snap, _, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
         (snap, if dirty { Some(cfg.clone()) } else { None })
     };
+    update_running_map_from_snapshot(running_arc, &snapshot);
     if let Some(c) = dirty_cfg {
         let _ = save_app_config(&c);
     }
@@ -62,6 +87,7 @@ fn refresh_snapshot_with_config(cfg_arc: &Arc<Mutex<AppConfig>>) -> Result<Insta
 #[tauri::command]
 async fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapState, String> {
     let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
     run_blocking(move || {
         let (running, distros, wsl_err) = collect_live_environment();
         let (snapshot, cfg_clone, dirty) = {
@@ -69,6 +95,7 @@ async fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapStat
             let (snap, _, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
             (snap, cfg.clone(), dirty)
         };
+        update_running_map_from_snapshot(&running_arc, &snapshot);
         if dirty {
             let _ = save_app_config(&cfg_clone);
         }
@@ -84,7 +111,12 @@ async fn get_bootstrap_state(state: State<'_, AppState>) -> Result<BootstrapStat
 #[tauri::command]
 async fn refresh_instances(state: State<'_, AppState>) -> Result<InstancesSnapshot, String> {
     let cfg_arc = Arc::clone(&state.config);
-    run_blocking(move || refresh_snapshot_with_config(&cfg_arc)).await
+    let running_arc = Arc::clone(&state.running_by_ud);
+    run_blocking(move || {
+        wsl::invalidate_wsl_cache();
+        refresh_snapshot_with_config(&cfg_arc, &running_arc)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -94,6 +126,7 @@ async fn save_instance(
     mut profile: InstanceProfile,
 ) -> Result<InstancesSnapshot, String> {
     let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
     let snapshot = run_blocking(move || {
         {
             let mut cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
@@ -125,7 +158,7 @@ async fn save_instance(
 
             save_app_config(&cfg)?;
         }
-        refresh_snapshot_with_config(&cfg_arc)
+        refresh_snapshot_with_config(&cfg_arc, &running_arc)
     })
     .await?;
     tray::refresh_tray_menu(&app);
@@ -140,6 +173,7 @@ async fn delete_instance(
     delete_data: bool,
 ) -> Result<InstancesSnapshot, String> {
     let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
     let snapshot = run_blocking(move || {
         let target = {
             let mut cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
@@ -183,7 +217,7 @@ async fn delete_instance(
             }
         }
 
-        refresh_snapshot_with_config(&cfg_arc)
+        refresh_snapshot_with_config(&cfg_arc, &running_arc)
     })
     .await?;
     tray::refresh_tray_menu(&app);
@@ -197,6 +231,7 @@ async fn adopt_instance(
     running: RunningInstance,
 ) -> Result<InstancesSnapshot, String> {
     let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
     let snapshot = run_blocking(move || {
         {
             let mut cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
@@ -218,7 +253,10 @@ async fn adopt_instance(
                 },
                 isolate_home: false,
                 isolate_user_profile: false,
+                isolate_config: cfg.default_isolate_config,
+                isolate_conversations: cfg.default_isolate_conversations,
                 home_dir: String::new(),
+                wsl_home_dir: String::new(),
                 icon_path: String::new(),
                 created_at: Local::now().to_rfc3339(),
             };
@@ -227,7 +265,7 @@ async fn adopt_instance(
             cfg.instances.push(profile);
             save_app_config(&cfg)?;
         }
-        refresh_snapshot_with_config(&cfg_arc)
+        refresh_snapshot_with_config(&cfg_arc, &running_arc)
     })
     .await?;
     tray::refresh_tray_menu(&app);
@@ -240,6 +278,7 @@ async fn launch_instance(
     instance_id: String,
 ) -> Result<InstancesSnapshot, String> {
     let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
     run_blocking(move || {
         let (cfg_snapshot, profile) = {
             let cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
@@ -252,7 +291,7 @@ async fn launch_instance(
             (cfg.clone(), profile)
         };
         launch_profile(&cfg_snapshot, &profile)?;
-        refresh_snapshot_with_config(&cfg_arc)
+        refresh_snapshot_with_config(&cfg_arc, &running_arc)
     })
     .await
 }
@@ -263,6 +302,7 @@ async fn stop_instance(
     instance_id: String,
 ) -> Result<InstancesSnapshot, String> {
     let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
     run_blocking(move || {
         let user_data_dir = {
             let cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
@@ -273,7 +313,7 @@ async fn stop_instance(
                 .ok_or_else(|| "未找到目标实例".to_string())?
         };
         stop_profile(&user_data_dir)?;
-        refresh_snapshot_with_config(&cfg_arc)
+        refresh_snapshot_with_config(&cfg_arc, &running_arc)
     })
     .await
 }
@@ -286,6 +326,7 @@ async fn sync_instance_env(
     action: String,
 ) -> Result<InstancesSnapshot, String> {
     let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
     let snapshot = run_blocking(move || {
         let restart_target = {
             let mut cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
@@ -313,7 +354,7 @@ async fn sync_instance_env(
             launch_profile(&cfg_snapshot, &profile)?;
         }
 
-        refresh_snapshot_with_config(&cfg_arc)
+        refresh_snapshot_with_config(&cfg_arc, &running_arc)
     })
     .await?;
     tray::refresh_tray_menu(&app);
@@ -324,10 +365,16 @@ async fn sync_instance_env(
 async fn get_assets_matrix(state: State<'_, AppState>) -> Result<AssetsMatrix, String> {
     let cfg_arc = Arc::clone(&state.config);
     let manifest_arc = Arc::clone(&state.manifest);
+    let running_arc = Arc::clone(&state.running_by_ud);
     run_blocking(move || {
         let cfg_clone = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
         let manifest_clone = manifest_arc.lock().map_err(|e| e.to_string())?.clone();
-        Ok(assets_library::build_assets_matrix(&cfg_clone, &manifest_clone))
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
+        Ok(assets_library::build_assets_matrix(
+            &cfg_clone,
+            &manifest_clone,
+            &running_clone,
+        ))
     })
     .await
 }
@@ -339,10 +386,46 @@ async fn toggle_asset_env(
 ) -> Result<AssetsMatrix, String> {
     let cfg_arc = Arc::clone(&state.config);
     let manifest_arc = Arc::clone(&state.manifest);
+    let running_arc = Arc::clone(&state.running_by_ud);
     run_blocking(move || {
         let cfg_clone = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
         let mut manifest = manifest_arc.lock().map_err(|e| e.to_string())?;
-        assets_library::toggle_asset_env(&cfg_clone, &mut manifest, &request)
+        assets_library::toggle_asset_env(&cfg_clone, &mut manifest, &running_clone, &request)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn batch_toggle_assets(
+    state: State<'_, AppState>,
+    request: BatchToggleAssetsRequest,
+) -> Result<AssetsMatrix, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    let manifest_arc = Arc::clone(&state.manifest);
+    let running_arc = Arc::clone(&state.running_by_ud);
+    run_blocking(move || {
+        let cfg_clone = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
+        let mut manifest = manifest_arc.lock().map_err(|e| e.to_string())?;
+        assets_library::batch_toggle_assets(&cfg_clone, &mut manifest, &running_clone, &request)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn sync_target_assets(
+    state: State<'_, AppState>,
+    request: SyncTargetAssetsRequest,
+) -> Result<AssetsMatrix, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    let manifest_arc = Arc::clone(&state.manifest);
+    let running_arc = Arc::clone(&state.running_by_ud);
+    run_blocking(move || {
+        let cfg_clone = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
+        let mut manifest = manifest_arc.lock().map_err(|e| e.to_string())?;
+        assets_library::sync_target_assets(&cfg_clone, &mut manifest, &running_clone, &request)
     })
     .await
 }
@@ -354,10 +437,17 @@ async fn ingest_asset_to_library(
 ) -> Result<AssetsMatrix, String> {
     let cfg_arc = Arc::clone(&state.config);
     let manifest_arc = Arc::clone(&state.manifest);
+    let running_arc = Arc::clone(&state.running_by_ud);
     run_blocking(move || {
         let cfg_clone = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
         let mut manifest = manifest_arc.lock().map_err(|e| e.to_string())?;
-        assets_library::ingest_asset_to_library(&cfg_clone, &mut manifest, &asset_id)
+        assets_library::ingest_asset_to_library(
+            &cfg_clone,
+            &mut manifest,
+            &running_clone,
+            &asset_id,
+        )
     })
     .await
 }
@@ -444,6 +534,15 @@ fn update_settings(
     if let Some(v) = patch.poll_interval_seconds {
         cfg.poll_interval_seconds = v.max(1);
     }
+    if let Some(v) = patch.default_isolate_config {
+        cfg.default_isolate_config = v;
+    }
+    if let Some(v) = patch.default_isolate_conversations {
+        cfg.default_isolate_conversations = v;
+    }
+    if let Some(v) = patch.default_isolate_user_profile {
+        cfg.default_isolate_user_profile = v;
+    }
     save_app_config(&cfg)?;
     Ok(cfg.clone())
 }
@@ -472,6 +571,7 @@ async fn import_config_bundle(
 ) -> Result<BootstrapState, String> {
     let cfg_arc = Arc::clone(&state.config);
     let manifest_arc = Arc::clone(&state.manifest);
+    let running_arc = Arc::clone(&state.running_by_ud);
     let boot = run_blocking(move || {
         let cloned = {
             let mut cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
@@ -506,6 +606,7 @@ async fn import_config_bundle(
             let (snap, _, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
             (snap, cfg.clone(), dirty)
         };
+        update_running_map_from_snapshot(&running_arc, &snapshot);
         if dirty {
             let _ = save_app_config(&final_cfg);
         }
@@ -532,19 +633,22 @@ pub fn run() {
     let initial_manifest = load_library_manifest(&initial_cfg.library_root);
     let shared_cfg = Arc::new(Mutex::new(initial_cfg));
     let shared_manifest = Arc::new(Mutex::new(initial_manifest));
+    let shared_running = Arc::new(Mutex::new(HashMap::new()));
     let monitor_cfg = Arc::clone(&shared_cfg);
+    let monitor_running = Arc::clone(&shared_running);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             config: shared_cfg,
             manifest: shared_manifest,
+            running_by_ud: shared_running,
             allow_exit: AtomicBool::new(false),
         })
         .setup(move |app| {
             let handle = app.handle().clone();
             tray::setup_tray(&handle)?;
-            start_background_monitor(handle, monitor_cfg);
+            start_background_monitor(handle, monitor_cfg, monitor_running);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -567,6 +671,8 @@ pub fn run() {
             sync_instance_env,
             get_assets_matrix,
             toggle_asset_env,
+            batch_toggle_assets,
+            sync_target_assets,
             ingest_asset_to_library,
             list_conversations,
             get_conversation_detail,

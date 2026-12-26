@@ -8,6 +8,7 @@ import {
   exitManager,
   exportConfigBundle,
   exportConversationMarkdown,
+  focusInstance,
   getAssetsMatrix,
   getBootstrapState,
   getConversationDetail,
@@ -19,6 +20,7 @@ import {
   listConversations,
   openPathInExplorer,
   refreshInstances,
+  restartInstance,
   saveGlobalInstancePrefs,
   saveInstance,
   stopInstance,
@@ -58,7 +60,7 @@ import {
 } from './components/ThemeManager';
 import { InstancesView } from './views/InstancesView';
 import { MatrixView } from './views/MatrixView';
-import { ConversationsView } from './views/ConversationsView';
+import { ConversationsView, type ConversationEnvTab } from './views/ConversationsView';
 import { SettingsView } from './views/SettingsView';
 
 const TAB_TITLES: Record<NavTab, string> = {
@@ -91,6 +93,7 @@ export function App() {
   const [globalPrefsState, setGlobalPrefsState] = useState<GlobalPrefsState | null>(null);
   const [matrix, setMatrix] = useState<AssetsMatrix | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [convEnvTabs, setConvEnvTabs] = useState<ConversationEnvTab[]>([]);
   const [selectedDetail, setSelectedDetail] = useState<ConversationDetail | null>(null);
   const [envFilter, setEnvFilter] = useState('all');
   const [convQuery, setConvQuery] = useState('');
@@ -104,16 +107,32 @@ export function App() {
     }, 3600);
   }, []);
 
+  const computeConvEnvTabs = useCallback((items: ConversationSummary[]): ConversationEnvTab[] => {
+    const map = new Map<string, ConversationEnvTab>();
+    for (const c of items) {
+      const existing = map.get(c.envKey);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(c.envKey, { key: c.envKey, label: c.envLabel, count: 1 });
+      }
+    }
+    return Array.from(map.values());
+  }, []);
+
   const loadConversations = useCallback(
     async (env = envFilter, q = convQuery) => {
       try {
         const items = await listConversations(env, q);
         setConversations(items);
+        if (env === 'all' && !q.trim()) {
+          setConvEnvTabs(computeConvEnvTabs(items));
+        }
       } catch (err) {
         pushToast(`加载会话失败：${err instanceof Error ? err.message : String(err)}`, 'error');
       }
     },
-    [envFilter, convQuery, pushToast],
+    [envFilter, convQuery, pushToast, computeConvEnvTabs],
   );
 
   const bootstrap = useCallback(async () => {
@@ -142,7 +161,10 @@ export function App() {
         .finally(() => setMatrixLoading(false));
 
       listConversations('all', '')
-        .then((convs) => setConversations(convs))
+        .then((convs) => {
+          setConversations(convs);
+          setConvEnvTabs(computeConvEnvTabs(convs));
+        })
         .catch((err) => {
           pushToast(`加载会话失败：${err instanceof Error ? err.message : String(err)}`, 'warn');
         });
@@ -152,7 +174,7 @@ export function App() {
       setLoading(false);
       pushToast(`初始化失败：${msg}`, 'error');
     }
-  }, [pushToast]);
+  }, [pushToast, computeConvEnvTabs]);
 
   useEffect(() => {
     let active = true;
@@ -298,6 +320,23 @@ export function App() {
       setSnapshot(await launchInstance(instanceId));
       setMatrix(await getAssetsMatrix());
     }, '已启动并透传 ANTIGRAVITY_USER_DATA_DIR');
+  }
+
+  async function handleFocus(instanceId: string) {
+    await runAction(async () => {
+      const ok = await focusInstance(instanceId);
+      pushToast(
+        ok ? '已将实例窗口切换到前台' : '未找到可见窗口（可能已最小化到系统托盘）',
+        ok ? 'info' : 'warn',
+      );
+    });
+  }
+
+  async function handleRestart(instanceId: string) {
+    await runAction(async () => {
+      setSnapshot(await restartInstance(instanceId));
+      setMatrix(await getAssetsMatrix());
+    }, '已安全重启实例');
   }
 
   async function handleStop(instanceId: string) {
@@ -582,6 +621,8 @@ export function App() {
           onDeleteProfile={handleDeleteProfile}
           onAdopt={handleAdopt}
           onLaunch={handleLaunch}
+          onFocus={handleFocus}
+          onRestart={handleRestart}
           onStop={handleStop}
           onSyncEnv={handleSyncEnv}
         />
@@ -613,7 +654,7 @@ export function App() {
       {tab === 'conversations' && (
         <ConversationsView
           key="conversations"
-          environments={matrix?.environments ?? []}
+          envTabs={convEnvTabs}
           conversations={conversations}
           selectedDetail={selectedDetail}
           envFilter={envFilter}
@@ -643,6 +684,7 @@ export function App() {
           onExportBundle={handleExportBundle}
           onImportBundle={handleImportBundle}
           onExitManager={handleExitManager}
+          onNotify={pushToast}
         />
       )}
 

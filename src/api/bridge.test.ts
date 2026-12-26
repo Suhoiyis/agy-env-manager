@@ -4,7 +4,9 @@ import {
   batchToggleAssets,
   createInstanceShortcut,
   dismissGuardWarning,
+  focusInstance,
   getAssetsMatrix,
+  getAutostartEnabled,
   getBootstrapState,
   getConversationDetail,
   getGlobalInstancePrefs,
@@ -14,10 +16,13 @@ import {
   ingestAllExternalToLibrary,
   ingestAssetToLibrary,
   listConversations,
+  previewInstanceIcon,
   removeInstanceShortcut,
   resetMockStoreForTests,
+  restartInstance,
   saveGlobalInstancePrefs,
   saveInstance,
+  setAutostartEnabled,
   syncInstanceEnv,
   syncInstancePrefs,
   syncTargetAssets,
@@ -401,5 +406,25 @@ describe('IPC bridge (preview fallback)', () => {
     expect(matrix.guardHealth).toBeDefined();
     const afterDismiss = await dismissGuardWarning('a1b2c3d4');
     expect(afterDismiss.guardHealth?.items.some((i) => i.instanceId === 'a1b2c3d4')).toBe(false);
+  });
+
+  it('supports live icon preview, focus, restart, and silent autostart toggle', async () => {
+    const nonePreview = await previewInstanceIcon('none', '', 'archlinux');
+    const autoPreview = await previewInstanceIcon('auto', '', 'archlinux');
+    expect(nonePreview.startsWith('data:image/svg+xml')).toBe(true);
+    expect(autoPreview.startsWith('data:image/svg+xml')).toBe(true);
+    expect(nonePreview).not.toBe(autoPreview);
+
+    const focused = await focusInstance('a1b2c3d4');
+    expect(focused).toBe(true);
+
+    const afterRestart = await restartInstance('a1b2c3d4');
+    const restarted = afterRestart.managed.find((i) => i.profile.id === 'a1b2c3d4')!;
+    expect(restarted.running).toBe(true);
+
+    expect(await getAutostartEnabled()).toBe(false);
+    expect(await setAutostartEnabled(true)).toBe(true);
+    expect(await getAutostartEnabled()).toBe(true);
+    expect(await setAutostartEnabled(false)).toBe(false);
   });
 });

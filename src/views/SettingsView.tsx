@@ -10,10 +10,12 @@ import type {
   MountMode,
 } from '../types/models';
 import {
+  getAutostartEnabled,
   pickDirectory,
   pickExecutable,
   pickOpenBundleFile,
   pickSaveFile,
+  setAutostartEnabled,
 } from '../api/bridge';
 import { SegmentedControl } from '../components/SegmentedControl';
 import type { ThemePref } from '../components/ThemeManager';
@@ -31,6 +33,7 @@ interface SettingsViewProps {
   onExportBundle: (targetPath: string, includeLibraryAssets: boolean) => Promise<void>;
   onImportBundle: (sourcePath: string) => Promise<void>;
   onExitManager: () => Promise<void>;
+  onNotify?: (message: string, kind?: 'info' | 'warn' | 'error') => void;
 }
 
 const DEFAULT_GLOBAL_PREFS: GlobalInstancePrefs = {
@@ -56,6 +59,7 @@ export function SettingsView({
   onExportBundle,
   onImportBundle,
   onExitManager,
+  onNotify,
 }: SettingsViewProps) {
   const [antigravityExe, setAntigravityExe] = useState(config.antigravityExe);
   const [profilesRoot, setProfilesRoot] = useState(config.profilesRoot);
@@ -76,9 +80,38 @@ export function SettingsView({
   const [separateTaskbarIcons, setSeparateTaskbarIcons] = useState(
     config.separateTaskbarIcons ?? true,
   );
+  const [autostart, setAutostart] = useState(false);
+  const [autostartBusy, setAutostartBusy] = useState(false);
   const [includeAssets, setIncludeAssets] = useState(true);
   const [saving, setSaving] = useState(false);
   const [syncingGlobal, setSyncingGlobal] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getAutostartEnabled()
+      .then((enabled) => {
+        if (active) setAutostart(enabled);
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleToggleAutostart() {
+    setAutostartBusy(true);
+    try {
+      const next = await setAutostartEnabled(!autostart);
+      setAutostart(next);
+      onNotify?.(next ? '已开启开机自动启动（静默驻留托盘）' : '已关闭开机自动启动', 'info');
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setAutostartBusy(false);
+    }
+  }
 
   const globalPrefs = globalPrefsState?.prefs ?? config.globalInstancePrefs ?? DEFAULT_GLOBAL_PREFS;
   const resolvedPrimaryName = globalPrefsState?.resolvedPrimaryName || '未指定';
@@ -343,8 +376,8 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">任务栏拆分为独立窗口图标</div>
-              <div className="pref-sub">按实例设置独立分组与环境角标，避免 Windows、Arch、Ubuntu 窗口叠在一起</div>
+              <div className="pref-name">任务栏拆分为独立分组</div>
+              <div className="pref-sub">开启后不同实例在任务栏各自独立成组、不再叠在一起；每个实例的图标样式（原版 / 自动角标 / 自定义）可在实例详情中单独选择</div>
             </div>
             <div className="pref-ctl">
               <button
@@ -353,6 +386,26 @@ export function SettingsView({
                 aria-checked={separateTaskbarIcons}
                 className={`lib-switch ${separateTaskbarIcons ? 'on' : ''}`}
                 onClick={() => setSeparateTaskbarIcons((v) => !v)}
+              >
+                <i />
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">开机自动启动（静默驻留托盘）</div>
+              <div className="pref-sub">登录 Windows 后自动在后台启动并收进托盘，确保任务栏分组、图标角标与环境追踪持续生效</div>
+            </div>
+            <div className="pref-ctl">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autostart}
+                disabled={autostartBusy}
+                className={`lib-switch ${autostart ? 'on' : ''}`}
+                onClick={() => void handleToggleAutostart()}
               >
                 <i />
               </button>

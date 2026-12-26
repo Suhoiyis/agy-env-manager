@@ -1,4 +1,5 @@
 mod assets_library;
+mod autostart;
 mod config_io;
 mod conversations;
 mod instance_prefs;
@@ -29,7 +30,7 @@ use crate::instances::{
 use crate::models::{
     AppConfig, AppSettingsPatch, AssetKind, AssetOrigin, AssetsMatrix, BatchToggleAssetsRequest,
     BootstrapState, BundleResult, ConversationDetail, ConversationSummary, EnvPolicy,
-    GlobalInstancePrefs, GlobalPrefsState, GlobalPrefsSyncResult, InstancePrefsStatus,
+    GlobalInstancePrefs, GlobalPrefsState, GlobalPrefsSyncResult, IconMode, InstancePrefsStatus,
     InstanceProfile, InstancesSnapshot, LibraryManifest, NewInstanceSyncOptions,
     RemoteControlSettings, RunningInstance, ShortcutStatus, SyncInstancePrefsResult, SyncMode,
     SyncTargetAssetsRequest, ToggleAssetRequest, UpdateRemoteControlRequest,
@@ -377,14 +378,39 @@ async fn adopt_instance(
     Ok(snapshot)
 }
 
+fn spawn_apply_icon_after_launch(cfg_snapshot: AppConfig, profile: InstanceProfile) {
+    std::thread::spawn(move || {
+        for delay_ms in [1800u64, 3000u64] {
+            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            let live_distro = assets_library::resolve_instance_effective_distro(&profile, None);
+            if let Ok(ico_path) =
+                window_icons::compose_instance_ico(&cfg_snapshot, &profile, &live_distro)
+            {
+                let ud_key = normalize_win_path(&profile.user_data_dir);
+                for ri in instances::discover_running_instances() {
+                    if normalize_win_path(&ri.user_data_dir) == ud_key {
+                        window_icons::apply_window_identity_for_pid(
+                            ri.pid,
+                            &profile.id,
+                            &ico_path,
+                            cfg_snapshot.separate_taskbar_icons,
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
 #[tauri::command]
 async fn launch_instance(
+    app: AppHandle,
     state: State<'_, AppState>,
     instance_id: String,
 ) -> Result<InstancesSnapshot, String> {
     let cfg_arc = Arc::clone(&state.config);
     let running_arc = Arc::clone(&state.running_by_ud);
-    run_blocking(move || {
+    let snapshot = run_blocking(move || {
         let (cfg_snapshot, profile) = {
             let cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
             let profile = cfg
@@ -396,42 +422,86 @@ async fn launch_instance(
             (cfg.clone(), profile)
         };
         launch_profile(&cfg_snapshot, &profile)?;
-        let bg_cfg = cfg_snapshot.clone();
-        let bg_profile = profile.clone();
-        std::thread::spawn(move || {
-            for delay_ms in [1800u64, 3000u64] {
-                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-                let live_distro = assets_library::resolve_instance_effective_distro(&bg_profile, None);
-                if let Ok(ico_path) =
-                    window_icons::compose_instance_ico(&bg_cfg, &bg_profile, &live_distro)
-                {
-                    let ud_key = normalize_win_path(&bg_profile.user_data_dir);
-                    for ri in instances::discover_running_instances() {
-                        if normalize_win_path(&ri.user_data_dir) == ud_key {
-                            window_icons::apply_window_identity_for_pid(
-                                ri.pid,
-                                &bg_profile.id,
-                                &ico_path,
-                                bg_cfg.separate_taskbar_icons,
-                            );
-                        }
-                    }
-                }
-            }
-        });
+        spawn_apply_icon_after_launch(cfg_snapshot, profile);
         refresh_snapshot_with_config(&cfg_arc, &running_arc)
+    })
+    .await?;
+    tray::refresh_tray_menu(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn focus_instance(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<bool, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    run_blocking(move || {
+        let user_data_dir = {
+            let cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
+            cfg.instances
+                .iter()
+                .find(|i| i.id == instance_id)
+                .map(|i| i.user_data_dir.clone())
+                .ok_or_else(|| "未找到目标实例".to_string())?
+        };
+        let ud_key = normalize_win_path(&user_data_dir);
+        let matches: Vec<_> = instances::discover_running_instances()
+            .into_iter()
+            .filter(|ri| normalize_win_path(&ri.user_data_dir) == ud_key)
+            .collect();
+        if matches.is_empty() {
+            return Err("该实例当前未运行".to_string());
+        }
+        for ri in matches {
+            if window_icons::focus_window_for_pid(ri.pid) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     })
     .await
 }
 
 #[tauri::command]
-async fn stop_instance(
+async fn restart_instance(
+    app: AppHandle,
     state: State<'_, AppState>,
     instance_id: String,
 ) -> Result<InstancesSnapshot, String> {
     let cfg_arc = Arc::clone(&state.config);
     let running_arc = Arc::clone(&state.running_by_ud);
-    run_blocking(move || {
+    let snapshot = run_blocking(move || {
+        let (cfg_snapshot, profile) = {
+            let cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
+            let profile = cfg
+                .instances
+                .iter()
+                .find(|i| i.id == instance_id)
+                .cloned()
+                .ok_or_else(|| "未找到目标实例".to_string())?;
+            (cfg.clone(), profile)
+        };
+        let _ = stop_profile(&profile.user_data_dir);
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        launch_profile(&cfg_snapshot, &profile)?;
+        spawn_apply_icon_after_launch(cfg_snapshot, profile);
+        refresh_snapshot_with_config(&cfg_arc, &running_arc)
+    })
+    .await?;
+    tray::refresh_tray_menu(&app);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn stop_instance(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<InstancesSnapshot, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
+    let snapshot = run_blocking(move || {
         let user_data_dir = {
             let cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
             cfg.instances
@@ -443,7 +513,9 @@ async fn stop_instance(
         stop_profile(&user_data_dir)?;
         refresh_snapshot_with_config(&cfg_arc, &running_arc)
     })
-    .await
+    .await?;
+    tray::refresh_tray_menu(&app);
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -870,6 +942,31 @@ async fn remove_instance_shortcut(
 }
 
 #[tauri::command]
+async fn preview_instance_icon(
+    state: State<'_, AppState>,
+    icon_mode: IconMode,
+    icon_path: String,
+    distro: String,
+) -> Result<String, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    run_blocking(move || {
+        let cfg = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
+        window_icons::render_icon_preview_data_url(&cfg, &icon_mode, &icon_path, &distro)
+    })
+    .await
+}
+
+#[tauri::command]
+fn get_autostart_enabled() -> Result<bool, String> {
+    Ok(autostart::is_autostart_enabled())
+}
+
+#[tauri::command]
+fn set_autostart_enabled(enabled: bool) -> Result<bool, String> {
+    autostart::set_autostart_enabled(enabled)
+}
+
+#[tauri::command]
 async fn dismiss_guard_warning(
     state: State<'_, AppState>,
     instance_id: String,
@@ -1019,12 +1116,26 @@ pub fn run() {
     if let Some(instance_id) = parse_launch_instance_arg() {
         let cfg = load_app_config();
         if let Some(profile) = cfg.instances.iter().find(|i| i.id == instance_id).cloned() {
-            if launch_profile(&cfg, &profile).is_ok() {
-                let live_distro = assets_library::resolve_instance_effective_distro(&profile, None);
-                if let Ok(ico_path) =
-                    window_icons::compose_instance_ico(&cfg, &profile, &live_distro)
+            let ud_key = normalize_win_path(&profile.user_data_dir);
+            let live_distro = assets_library::resolve_instance_effective_distro(&profile, None);
+            let ico_opt = window_icons::compose_instance_ico(&cfg, &profile, &live_distro).ok();
+            for ri in instances::discover_running_instances() {
+                if normalize_win_path(&ri.user_data_dir) == ud_key
+                    && window_icons::focus_window_for_pid(ri.pid)
                 {
-                    let ud_key = normalize_win_path(&profile.user_data_dir);
+                    if let Some(ref ico_path) = ico_opt {
+                        window_icons::apply_window_identity_for_pid(
+                            ri.pid,
+                            &profile.id,
+                            ico_path,
+                            cfg.separate_taskbar_icons,
+                        );
+                    }
+                    return;
+                }
+            }
+            if launch_profile(&cfg, &profile).is_ok() {
+                if let Some(ico_path) = ico_opt {
                     for _ in 0..12 {
                         std::thread::sleep(std::time::Duration::from_millis(500));
                         let mut applied = false;
@@ -1050,6 +1161,8 @@ pub fn run() {
         return;
     }
 
+    let start_minimized = std::env::args().any(|a| a == "--minimized");
+
     let initial_cfg = load_app_config();
     let initial_manifest = load_library_manifest(&initial_cfg.library_root);
     let shared_cfg = Arc::new(Mutex::new(initial_cfg));
@@ -1069,6 +1182,11 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             tray::setup_tray(&handle)?;
+            if start_minimized {
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             start_background_monitor(handle, monitor_cfg, monitor_running);
             Ok(())
         })
@@ -1088,6 +1206,8 @@ pub fn run() {
             delete_instance,
             adopt_instance,
             launch_instance,
+            focus_instance,
+            restart_instance,
             stop_instance,
             sync_instance_env,
             get_assets_matrix,
@@ -1112,6 +1232,9 @@ pub fn run() {
             get_instance_shortcuts,
             create_instance_shortcut,
             remove_instance_shortcut,
+            preview_instance_icon,
+            get_autostart_enabled,
+            set_autostart_enabled,
             dismiss_guard_warning,
             exit_manager,
         ])

@@ -3,7 +3,9 @@ use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
-use crate::instances::launch_profile;
+use crate::instances::{discover_running_instances, launch_profile};
+use crate::window_icons::focus_window_for_pid;
+use crate::wsl::normalize_win_path;
 use crate::AppState;
 
 pub fn show_main_window(app: &AppHandle) {
@@ -21,6 +23,11 @@ pub fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
         .lock()
         .map(|c| c.instances.clone())
         .unwrap_or_default();
+    let running_map = state
+        .running_by_ud
+        .lock()
+        .map(|r| r.clone())
+        .unwrap_or_default();
 
     let mut builder = MenuBuilder::new(app);
     let show_item = MenuItemBuilder::with_id("tray:show", "显示主窗口").build(app)?;
@@ -34,11 +41,19 @@ pub fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri
             } else {
                 inst.preferred_distro.as_str()
             };
-            let item = MenuItemBuilder::with_id(
-                format!("launch:{}", inst.id),
-                format!("启动：{} [{}]", inst.name, env_label),
-            )
-            .build(app)?;
+            let is_running = running_map.contains_key(&normalize_win_path(&inst.user_data_dir));
+            let (item_id, label) = if is_running {
+                (
+                    format!("focus:{}", inst.id),
+                    format!("● 运行中：{} [{}]（切到前台）", inst.name, env_label),
+                )
+            } else {
+                (
+                    format!("launch:{}", inst.id),
+                    format!("启动：{} [{}]", inst.name, env_label),
+                )
+            };
+            let item = MenuItemBuilder::with_id(item_id, label).build(app)?;
             builder = builder.item(&item);
         }
     }
@@ -62,6 +77,32 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 let state = app.state::<AppState>();
                 state.allow_exit.store(true, Ordering::SeqCst);
                 app.exit(0);
+            } else if let Some(inst_id) = id.strip_prefix("focus:") {
+                let target = {
+                    let state = app.state::<AppState>();
+                    state.config.lock().ok().and_then(|cfg| {
+                        cfg.instances
+                            .iter()
+                            .find(|i| i.id == inst_id)
+                            .cloned()
+                            .map(|profile| (cfg.clone(), profile))
+                    })
+                };
+                if let Some((cfg, profile)) = target {
+                    let ud_key = normalize_win_path(&profile.user_data_dir);
+                    let mut focused = false;
+                    for ri in discover_running_instances() {
+                        if normalize_win_path(&ri.user_data_dir) == ud_key
+                            && focus_window_for_pid(ri.pid)
+                        {
+                            focused = true;
+                            break;
+                        }
+                    }
+                    if !focused {
+                        let _ = launch_profile(&cfg, &profile);
+                    }
+                }
             } else if let Some(inst_id) = id.strip_prefix("launch:") {
                 let launch_target = {
                     let state = app.state::<AppState>();

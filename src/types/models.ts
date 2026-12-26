@@ -1,7 +1,7 @@
 export type EnvPolicy = 'auto-follow' | 'locked';
 export type AssetKind = 'skill' | 'plugin' | 'mcp' | 'rule' | 'hook';
 export type SyncMode = 'merge' | 'mirror';
-export type IconMode = 'auto' | 'custom-badge' | 'custom-full';
+export type IconMode = 'none' | 'auto' | 'custom-badge' | 'custom-full';
 
 export interface ShortcutStatus {
   desktopExists: boolean;

@@ -38,9 +38,11 @@ import {
 } from '../api/bridge';
 import { EnvBadge } from '../components/EnvBadge';
 import { GuardHealthBanner } from '../components/GuardHealthBanner';
+import { IconPreviewBox } from '../components/IconPreviewBox';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { InstanceModal, type DefaultIsolationPrefs } from '../components/InstanceModal';
 import { DeleteInstanceModal } from '../components/DeleteInstanceModal';
+import { ConfirmActionModal } from '../components/ConfirmActionModal';
 
 interface InstancesViewProps {
   snapshot: InstancesSnapshot;
@@ -61,6 +63,8 @@ interface InstancesViewProps {
   onDeleteProfile: (instanceId: string, deleteData: boolean) => Promise<void>;
   onAdopt: (running: RunningInstance) => Promise<void>;
   onLaunch: (instanceId: string) => Promise<void>;
+  onFocus: (instanceId: string) => Promise<void>;
+  onRestart: (instanceId: string) => Promise<void>;
   onStop: (instanceId: string) => Promise<void>;
   onSyncEnv: (instanceId: string, action: 'adopt-live' | 'restart-locked') => Promise<void>;
 }
@@ -174,7 +178,9 @@ function InlineInstanceEditor({
             ? '已移除桌面快捷方式'
             : '已移除开始菜单快捷方式'
           : target === 'desktop'
-            ? '已创建桌面快捷方式（含环境角标图标）'
+            ? profile.iconMode === 'none'
+              ? '已创建桌面快捷方式'
+              : '已创建桌面快捷方式（按实例图标样式生成）'
             : '已添加到开始菜单',
         'info',
       );
@@ -247,9 +253,50 @@ function InlineInstanceEditor({
 
   const isWsl = preferredDistro.trim().length > 0;
   const needsIsolatedDir = isolateHome && (isolateConfig || isolateConversations);
+  const effectiveHomeDir = needsIsolatedDir && !isWsl ? homeDir.trim() : '';
+  const effectiveWslHomeDir = needsIsolatedDir && isWsl ? wslHomeDir.trim() : '';
+  const effectiveIsolateUserProfile =
+    isolateHome && !isWsl && isolateConfig && isolateConversations
+      ? isolateUserProfile
+      : false;
+  const effectiveIconPath = iconMode === 'auto' || iconMode === 'none' ? '' : iconPath.trim();
   const rcDirty =
     rcMeta !== null &&
     (rcEnabled !== rcMeta.enabled || rcHostname.trim() !== rcMeta.hostname.trim());
+  const isDirty =
+    rcDirty ||
+    (name.trim() || profile.name) !== profile.name ||
+    preferredDistro !== profile.preferredDistro ||
+    envPolicy !== profile.envPolicy ||
+    userDataDir.trim() !== profile.userDataDir ||
+    isolateHome !== profile.isolateHome ||
+    isolateConfig !== (profile.isolateConfig ?? true) ||
+    isolateConversations !== (profile.isolateConversations ?? true) ||
+    effectiveHomeDir !== (profile.homeDir || '') ||
+    effectiveWslHomeDir !== (profile.wslHomeDir || '') ||
+    effectiveIsolateUserProfile !== profile.isolateUserProfile ||
+    iconMode !== (profile.iconMode ?? 'auto') ||
+    effectiveIconPath !== (profile.iconPath ?? '');
+
+  function handleReset() {
+    setName(profile.name);
+    setPreferredDistro(profile.preferredDistro);
+    setEnvPolicy(profile.envPolicy);
+    setUserDataDir(profile.userDataDir);
+    setIsolateHome(profile.isolateHome);
+    setIsolateConfig(profile.isolateConfig ?? true);
+    setIsolateConversations(profile.isolateConversations ?? true);
+    setHomeDir(profile.homeDir || `${profile.userDataDir}\\Home`);
+    setWslHomeDir(profile.wslHomeDir || '');
+    setIsolateUserProfile(profile.isolateUserProfile);
+    setIconMode(profile.iconMode ?? 'auto');
+    setIconPath(profile.iconPath ?? '');
+    if (rcMeta) {
+      setRcEnabled(rcMeta.enabled);
+      setRcHostname(rcMeta.hostname);
+    }
+    setRcError('');
+  }
   const distroOptions = [...wslDistros];
   if (preferredDistro && !distroOptions.includes(preferredDistro)) {
     distroOptions.push(preferredDistro);
@@ -274,7 +321,7 @@ function InlineInstanceEditor({
             ? isolateUserProfile
             : false,
         iconMode,
-        iconPath: iconMode === 'auto' ? '' : iconPath.trim(),
+        iconPath: iconMode === 'auto' || iconMode === 'none' ? '' : iconPath.trim(),
       });
       if (rcDirty) {
         const updatedRc = await updateInstanceRemoteControl({
@@ -536,20 +583,26 @@ function InlineInstanceEditor({
 
         <span className="exp-label">窗口图标</span>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div>
+          <div className="icon-mode-row">
+            <IconPreviewBox
+              iconMode={iconMode}
+              iconPath={iconPath}
+              distro={preferredDistro}
+            />
             <SegmentedControl<IconMode>
               variant="compact"
               value={iconMode}
               onChange={setIconMode}
               ariaLabel="窗口图标模式"
               options={[
-                { value: 'auto', label: '自动环境角标' },
+                { value: 'none', label: '原版无角标' },
+                { value: 'auto', label: '自动角标' },
                 { value: 'custom-badge', label: '自定义角标' },
                 { value: 'custom-full', label: '替换整图' },
               ]}
             />
           </div>
-          {iconMode !== 'auto' && (
+          {(iconMode === 'custom-badge' || iconMode === 'custom-full') && (
             <div className="inline-path">
               <input
                 className="field-input mono"
@@ -571,7 +624,13 @@ function InlineInstanceEditor({
             </div>
           )}
           <span className="hint-line">
-            自动识别 Windows / Arch / Ubuntu / Fedora / Kali / openSUSE / Alpine 等发行版 Logo，贴在 Antigravity 原图标右下角。
+            {iconMode === 'none'
+              ? '保持 Antigravity 原版图标，不叠加角标（运行窗口与快捷方式均使用原版图标）。'
+              : iconMode === 'auto'
+                ? '自动识别 Windows / Arch / Ubuntu / Fedora / Kali / openSUSE / Alpine 等发行版 Logo，贴在原图标右下角。'
+                : iconMode === 'custom-badge'
+                  ? '将所选 .png / .ico 图片裁成圆形徽章，贴在原图标右下角。'
+                  : '使用所选 .png / .ico 图片完整替换该实例的窗口与快捷方式图标。'}
           </span>
         </div>
 
@@ -618,9 +677,24 @@ function InlineInstanceEditor({
         <button type="button" className="text-btn" style={{ color: 'var(--red)' }} onClick={onRequestDelete}>
           <Trash2 size={13} /> 移除实例
         </button>
-        <button type="button" className="pill-btn primary sm" onClick={handleSubmit} disabled={saving}>
-          {saving ? '保存中…' : '保存更改'}
-        </button>
+        <div className="exp-foot-right">
+          {isDirty && (
+            <>
+              <span className="dirty-pill">有未保存更改</span>
+              <button type="button" className="pill-btn sm" onClick={handleReset} disabled={saving}>
+                还原
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="pill-btn primary sm"
+            onClick={handleSubmit}
+            disabled={saving || !isDirty}
+          >
+            {saving ? '保存中…' : '保存更改'}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -640,6 +714,8 @@ export function InstancesView({
   onDeleteProfile,
   onAdopt,
   onLaunch,
+  onFocus,
+  onRestart,
   onStop,
   onSyncEnv,
 }: InstancesViewProps) {
@@ -648,7 +724,26 @@ export function InstancesView({
   const [flashId, setFlashId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [deleting, setDeleting] = useState<InstanceProfile | null>(null);
+  const [stopping, setStopping] = useState<InstanceProfile | null>(null);
+  const [busyById, setBusyById] = useState<Record<string, 'launch' | 'stop' | 'restart' | 'focus'>>({});
   const [stuck, setStuck] = useState(false);
+
+  async function runInstanceAction(
+    id: string,
+    kind: 'launch' | 'stop' | 'restart' | 'focus',
+    fn: () => Promise<void>,
+  ) {
+    setBusyById((prev) => ({ ...prev, [id]: kind }));
+    try {
+      await fn();
+    } finally {
+      setBusyById((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    }
+  }
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -850,20 +945,48 @@ export function InstancesView({
                     </button>
 
                     {item.running ? (
-                      <button
-                        type="button"
-                        className="pill-btn sm"
-                        onClick={() => onStop(profile.id)}
-                      >
-                        停止
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="pill-btn ring sm"
+                          disabled={Boolean(busyById[profile.id])}
+                          onClick={() =>
+                            void runInstanceAction(profile.id, 'focus', () => onFocus(profile.id))
+                          }
+                          title="将此实例窗口切换到最前面"
+                        >
+                          {busyById[profile.id] === 'focus' ? '切换中…' : '前置'}
+                        </button>
+                        <button
+                          type="button"
+                          className="pill-btn sm"
+                          disabled={Boolean(busyById[profile.id])}
+                          onClick={() =>
+                            void runInstanceAction(profile.id, 'restart', () => onRestart(profile.id))
+                          }
+                          title="安全停止并重新启动此实例"
+                        >
+                          {busyById[profile.id] === 'restart' ? '重启中…' : '重启'}
+                        </button>
+                        <button
+                          type="button"
+                          className="pill-btn sm"
+                          disabled={Boolean(busyById[profile.id])}
+                          onClick={() => setStopping(profile)}
+                        >
+                          {busyById[profile.id] === 'stop' ? '停止中…' : '停止'}
+                        </button>
+                      </>
                     ) : (
                       <button
                         type="button"
                         className="pill-btn ring sm"
-                        onClick={() => onLaunch(profile.id)}
+                        disabled={Boolean(busyById[profile.id])}
+                        onClick={() =>
+                          void runInstanceAction(profile.id, 'launch', () => onLaunch(profile.id))
+                        }
                       >
-                        启动
+                        {busyById[profile.id] === 'launch' ? '启动中…' : '启动'}
                       </button>
                     )}
 
@@ -920,6 +1043,21 @@ export function InstancesView({
             await onDeleteProfile(deleting.id, deleteData);
             setDeleting(null);
             if (expandedId === deleting.id) setExpandedId(null);
+          }}
+        />
+      )}
+
+      {stopping && (
+        <ConfirmActionModal
+          title={`停止实例「${stopping.name}」？`}
+          description="停止会关闭该实例当前的 Antigravity 窗口，请确认没有未保存的内容。不会删除你的对话或配置文件。"
+          confirmLabel="确认停止"
+          danger
+          onCancel={() => setStopping(null)}
+          onConfirm={() => {
+            const target = stopping;
+            setStopping(null);
+            void runInstanceAction(target.id, 'stop', () => onStop(target.id));
           }}
         />
       )}

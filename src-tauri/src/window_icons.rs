@@ -348,6 +348,98 @@ fn write_ico_atomic(out_path: &Path, master_size: u32, master_rgba: &[u8]) -> Re
     Ok(())
 }
 
+pub fn compose_rgba_canvas(
+    config: &AppConfig,
+    icon_mode: &IconMode,
+    icon_path: &str,
+    live_distro: &str,
+) -> Result<Vec<u8>, String> {
+    let custom_path = Path::new(icon_path.trim());
+    let has_custom = !icon_path.trim().is_empty() && custom_path.exists();
+    let (_, badge_png) = select_distro_badge_png(live_distro);
+
+    if *icon_mode == IconMode::None {
+        let (bw, bh, brgba) = load_base_antigravity_rgba(&config.antigravity_exe);
+        return Ok(resize_rgba_bilinear(bw, bh, &brgba, 64, 64));
+    }
+
+    if *icon_mode == IconMode::CustomFull && has_custom {
+        let (cw, ch, crgba) = decode_image_file_rgba(custom_path)?;
+        let (sq, sq_rgba) = crop_center_square(cw, ch, &crgba);
+        return Ok(resize_rgba_bilinear(sq, sq, &sq_rgba, 64, 64));
+    }
+
+    let (bw, bh, brgba) = load_base_antigravity_rgba(&config.antigravity_exe);
+    let mut canvas = vec![0u8; 64 * 64 * 4];
+    let base_56 = resize_rgba_bilinear(bw, bh, &brgba, 56, 56);
+    alpha_composite_over(64, 64, &mut canvas, 56, 56, &base_56, 1, 1);
+
+    if *icon_mode == IconMode::CustomBadge && has_custom {
+        if let Ok((cw, ch, crgba)) = decode_image_file_rgba(custom_path) {
+            let (sq, sq_rgba) = crop_center_square(cw, ch, &crgba);
+            let inner = resize_rgba_bilinear(sq, sq, &sq_rgba, 36, 36);
+            let badged = apply_circular_badge_ring(36, &inner, 2.5);
+            alpha_composite_over(64, 64, &mut canvas, 36, 36, &badged, 28, 28);
+        } else {
+            let (dw, dh, drgba) = decode_png_rgba(badge_png)?;
+            let badge = resize_rgba_bilinear(dw, dh, &drgba, 36, 36);
+            alpha_composite_over(64, 64, &mut canvas, 36, 36, &badge, 28, 28);
+        }
+    } else {
+        let (dw, dh, drgba) = decode_png_rgba(badge_png)?;
+        let badge = resize_rgba_bilinear(dw, dh, &drgba, 36, 36);
+        alpha_composite_over(64, 64, &mut canvas, 36, 36, &badge, 28, 28);
+    }
+
+    Ok(canvas)
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+pub fn render_icon_preview_data_url(
+    config: &AppConfig,
+    icon_mode: &IconMode,
+    icon_path: &str,
+    live_distro: &str,
+) -> Result<String, String> {
+    let canvas = compose_rgba_canvas(config, icon_mode, icon_path, live_distro)?;
+    let mut png_bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png_bytes, 64, 64);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|e| format!("初始化预览 PNG 失败：{e}"))?;
+        writer
+            .write_image_data(&canvas)
+            .map_err(|e| format!("编码预览 PNG 失败：{e}"))?;
+    }
+    Ok(format!("data:image/png;base64,{}", encode_base64(&png_bytes)))
+}
+
 pub fn compose_instance_ico(
     config: &AppConfig,
     profile: &InstanceProfile,
@@ -357,13 +449,14 @@ pub fn compose_instance_ico(
     let custom_path = Path::new(profile.icon_path.trim());
     let has_custom = !profile.icon_path.trim().is_empty() && custom_path.exists();
     let mode_tag = match profile.icon_mode {
+        IconMode::None => "none",
         IconMode::Auto => "auto",
         IconMode::CustomBadge => "custom-badge",
         IconMode::CustomFull => "custom-full",
     };
-    let (badge_key, badge_png) = select_distro_badge_png(live_distro);
+    let (badge_key, _) = select_distro_badge_png(live_distro);
     let sig_input = format!(
-        "v1|{}|{mode_tag}|{badge_key}|{}|{}|{}",
+        "v2|{}|{mode_tag}|{badge_key}|{}|{}|{}",
         profile.id,
         profile.icon_path.trim(),
         if has_custom { file_sig(custom_path) } else { "none".into() },
@@ -386,33 +479,9 @@ pub fn compose_instance_ico(
             fs::copy(custom_path, &out_path).map_err(|e| format!("复制自定义 ICO 失败：{e}"))?;
             return Ok(out_path);
         }
-        let (cw, ch, crgba) = decode_image_file_rgba(custom_path)?;
-        let (sq, sq_rgba) = crop_center_square(cw, ch, &crgba);
-        let master = resize_rgba_bilinear(sq, sq, &sq_rgba, 64, 64);
-        write_ico_atomic(&out_path, 64, &master)?;
-        return Ok(out_path);
     }
 
-    let (bw, bh, brgba) = load_base_antigravity_rgba(&config.antigravity_exe);
-    let mut canvas = resize_rgba_bilinear(bw, bh, &brgba, 64, 64);
-
-    if profile.icon_mode == IconMode::CustomBadge && has_custom {
-        if let Ok((cw, ch, crgba)) = decode_image_file_rgba(custom_path) {
-            let (sq, sq_rgba) = crop_center_square(cw, ch, &crgba);
-            let inner = resize_rgba_bilinear(sq, sq, &sq_rgba, 34, 34);
-            let badged = apply_circular_badge_ring(34, &inner, 2.4);
-            alpha_composite_over(64, 64, &mut canvas, 34, 34, &badged, 29, 29);
-        } else {
-            let (dw, dh, drgba) = decode_png_rgba(badge_png)?;
-            let badge = resize_rgba_bilinear(dw, dh, &drgba, 34, 34);
-            alpha_composite_over(64, 64, &mut canvas, 34, 34, &badge, 29, 29);
-        }
-    } else {
-        let (dw, dh, drgba) = decode_png_rgba(badge_png)?;
-        let badge = resize_rgba_bilinear(dw, dh, &drgba, 34, 34);
-        alpha_composite_over(64, 64, &mut canvas, 34, 34, &badge, 29, 29);
-    }
-
+    let canvas = compose_rgba_canvas(config, &profile.icon_mode, &profile.icon_path, live_distro)?;
     write_ico_atomic(&out_path, 64, &canvas)?;
     Ok(out_path)
 }
@@ -508,11 +577,19 @@ mod win32 {
         pid: 3,
     };
 
+    const SW_SHOW: i32 = 5;
+    const SW_RESTORE: i32 = 9;
+
     #[link(name = "user32")]
     extern "system" {
         fn EnumWindows(cb: extern "system" fn(Hwnd, isize) -> Bool, lparam: isize) -> Bool;
         fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
         fn IsWindowVisible(hwnd: Hwnd) -> Bool;
+        fn IsIconic(hwnd: Hwnd) -> Bool;
+        fn ShowWindow(hwnd: Hwnd, cmd_show: i32) -> Bool;
+        fn SetForegroundWindow(hwnd: Hwnd) -> Bool;
+        fn BringWindowToTop(hwnd: Hwnd) -> Bool;
+        fn AllowSetForegroundWindow(process_id: u32) -> Bool;
         fn GetWindow(hwnd: Hwnd, cmd: u32) -> Hwnd;
         fn LoadImageW(
             hinst: isize,
@@ -669,6 +746,43 @@ mod win32 {
         if let Ok(mut guard) = applied_cache().lock() {
             guard.retain(|pid, _| live_pids.contains(pid));
         }
+    }
+
+    pub fn focus_window_for_pid(pid: u32) -> bool {
+        let mut ctx = EnumCtx {
+            target_pid: pid,
+            hwnds: Vec::new(),
+        };
+        unsafe {
+            EnumWindows(enum_windows_cb, (&mut ctx as *mut EnumCtx) as isize);
+        }
+        if ctx.hwnds.is_empty() {
+            return false;
+        }
+        let hwnd = ctx.hwnds[0];
+        unsafe {
+            let _ = AllowSetForegroundWindow(pid);
+            if IsIconic(hwnd) != 0 {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+            }
+            let _ = BringWindowToTop(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        true
+    }
+}
+
+pub fn focus_window_for_pid(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        win32::focus_window_for_pid(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        false
     }
 }
 
@@ -908,6 +1022,22 @@ mod tests {
         let ico_auto = compose_instance_ico(&cfg, &p, "archlinux").unwrap();
         let dir_auto = ico::IconDir::read(File::open(&ico_auto).unwrap()).unwrap();
         assert_eq!(dir_auto.entries().len(), 3);
+        let img_64 = dir_auto
+            .entries()
+            .iter()
+            .find(|e| e.width() == 64 && e.height() == 64)
+            .unwrap()
+            .decode()
+            .unwrap();
+        let corner_alpha = img_64.rgba_data()[((63 * 64 + 63) * 4) + 3];
+        assert_eq!(corner_alpha, 0, "bottom-right corner outside badge should stay transparent");
+
+        p.icon_mode = IconMode::None;
+        let ico_none = compose_instance_ico(&cfg, &p, "archlinux").unwrap();
+        assert_ne!(ico_none, ico_auto);
+        let dir_none = ico::IconDir::read(File::open(&ico_none).unwrap()).unwrap();
+        assert_eq!(dir_none.entries().len(), 3);
+        let _ = fs::remove_file(&ico_none);
         let _ = fs::remove_file(&ico_auto);
 
         // Write a valid custom PNG badge image
@@ -927,5 +1057,31 @@ mod tests {
         assert_eq!(dir_full.entries().len(), 3);
         let _ = fs::remove_file(&ico_full);
         let _ = fs::remove_file(&tmp_png);
+    }
+
+    #[test]
+    fn serializes_icon_mode_none_as_kebab_case() {
+        let json = serde_json::to_string(&IconMode::None).unwrap();
+        assert_eq!(json, "\"none\"");
+        let parsed: IconMode = serde_json::from_str("\"none\"").unwrap();
+        assert_eq!(parsed, IconMode::None);
+    }
+
+    #[test]
+    fn encodes_base64_vectors_and_renders_preview_data_url() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+
+        let cfg = make_cfg();
+        let none_url = render_icon_preview_data_url(&cfg, &IconMode::None, "", "archlinux").unwrap();
+        assert!(none_url.starts_with("data:image/png;base64,"));
+        assert!(none_url.len() > 64);
+
+        let auto_url = render_icon_preview_data_url(&cfg, &IconMode::Auto, "", "Ubuntu").unwrap();
+        assert!(auto_url.starts_with("data:image/png;base64,"));
+        assert_ne!(none_url, auto_url);
     }
 }

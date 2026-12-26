@@ -15,6 +15,7 @@ import type {
   GlobalInstancePrefs,
   GlobalPrefsState,
   GlobalPrefsSyncResult,
+  IconMode,
   InstancePrefsStatus,
   InstanceProfile,
   InstanceViewItem,
@@ -41,9 +42,11 @@ export function isTauriRuntime(): boolean {
 }
 
 let mockStore: MockStore = createInitialMockStore();
+let mockAutostartEnabled = false;
 
 export function resetMockStoreForTests(): void {
   mockStore = createInitialMockStore();
+  mockAutostartEnabled = false;
 }
 
 function buildMockInstancesSnapshot(): InstancesSnapshot {
@@ -969,6 +972,74 @@ export async function removeInstanceShortcut(
     startMenuExists: target === 'start-menu' ? false : cur.startMenuExists,
   };
   return getInstanceShortcuts(instanceId);
+}
+
+export async function focusInstance(instanceId: string): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return invoke<boolean>('focus_instance', { instanceId });
+  }
+  const inst = mockStore.config.instances.find((i) => i.id === instanceId);
+  if (!inst) throw new Error('未找到目标实例');
+  const running = mockStore.runningByUd[normalizeMockPath(inst.userDataDir)];
+  if (!running) throw new Error('该实例当前未运行');
+  return true;
+}
+
+export async function restartInstance(instanceId: string): Promise<InstancesSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<InstancesSnapshot>('restart_instance', { instanceId });
+  }
+  const inst = mockStore.config.instances.find((i) => i.id === instanceId);
+  if (!inst) throw new Error('未找到目标实例');
+  const key = normalizeMockPath(inst.userDataDir);
+  const existing = mockStore.runningByUd[key];
+  mockStore.runningByUd[key] = {
+    pid: existing ? existing.pid + 1 : 9000 + Math.floor(Math.random() * 900),
+    userDataDir: inst.userDataDir,
+    distro: inst.preferredDistro,
+    stateDistro: inst.preferredDistro,
+    hasDistroFlag: Boolean(inst.preferredDistro),
+    cdpPort: existing?.cdpPort || '10820',
+    startTime: new Date().toISOString(),
+  };
+  return buildMockInstancesSnapshot();
+}
+
+export async function previewInstanceIcon(
+  iconMode: IconMode,
+  _iconPath: string,
+  distro: string,
+): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>('preview_instance_icon', { iconMode, iconPath: _iconPath, distro });
+  }
+  const badgeColor = !distro.trim()
+    ? '#0078D4'
+    : distro.toLowerCase().includes('arch')
+      ? '#1793D1'
+      : distro.toLowerCase().includes('ubuntu')
+        ? '#E95420'
+        : '#3B82F6';
+  const showBadge = iconMode === 'auto' || iconMode === 'custom-badge';
+  const svg = iconMode === 'custom-full'
+    ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="6" y="6" width="52" height="52" rx="14" fill="${badgeColor}"/><circle cx="32" cy="32" r="14" fill="#fff" opacity="0.9"/></svg>`
+    : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M31 8 C20 20 12 42 8 54 C14 54 20 44 31 44 C42 44 48 54 54 54 C50 42 42 20 31 8 Z" fill="#0369A1"/>${showBadge ? `<circle cx="46" cy="46" r="15" fill="${badgeColor}" stroke="#ffffff" stroke-width="3"/>` : ''}</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+export async function getAutostartEnabled(): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return invoke<boolean>('get_autostart_enabled');
+  }
+  return mockAutostartEnabled;
+}
+
+export async function setAutostartEnabled(enabled: boolean): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return invoke<boolean>('set_autostart_enabled', { enabled });
+  }
+  mockAutostartEnabled = enabled;
+  return mockAutostartEnabled;
 }
 
 export async function dismissGuardWarning(instanceId: string): Promise<AssetsMatrix> {

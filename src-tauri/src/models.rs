@@ -125,6 +125,7 @@ impl Default for MountMode {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum IconMode {
+    None,
     Auto,
     CustomBadge,
     CustomFull,

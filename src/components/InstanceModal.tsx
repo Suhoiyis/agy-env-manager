@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { FolderOpen, X } from 'lucide-react';
 import type {
   EnvPolicy,
+  IconMode,
   InstanceProfile,
   InstanceViewItem,
   NewInstanceSyncOptions,
 } from '../types/models';
-import { pickDirectory } from '../api/bridge';
+import { pickDirectory, pickIconFile } from '../api/bridge';
+import { IconPreviewBox } from './IconPreviewBox';
 import { SegmentedControl } from './SegmentedControl';
 
 export interface DefaultIsolationPrefs {
@@ -73,6 +75,8 @@ export function InstanceModal({
   const [syncMcpManual, setSyncMcpManual] = useState(true);
   const [syncHooksTouched, setSyncHooksTouched] = useState(false);
   const [syncHooksManual, setSyncHooksManual] = useState(true);
+  const [iconMode, setIconMode] = useState<IconMode>(existing?.iconMode ?? 'auto');
+  const [iconPath, setIconPath] = useState(existing?.iconPath ?? '');
   const [createDesktopShortcut, setCreateDesktopShortcut] = useState(false);
   const [createStartMenuShortcut, setCreateStartMenuShortcut] = useState(false);
   const [error, setError] = useState('');
@@ -137,8 +141,8 @@ export function InstanceModal({
           : false,
       homeDir: needsIsolatedDir && !isWsl ? homeDir.trim() : '',
       wslHomeDir: needsIsolatedDir && isWsl ? wslHomeDir.trim() : '',
-      iconMode: existing?.iconMode ?? 'auto',
-      iconPath: existing?.iconPath ?? '',
+      iconMode,
+      iconPath: iconMode === 'auto' || iconMode === 'none' ? '' : iconPath.trim(),
       createdAt: existing?.createdAt ?? '',
     };
 
@@ -439,6 +443,59 @@ export function InstanceModal({
             )}
           </div>
 
+          <div className="form-row">
+            <span className="form-label">窗口图标</span>
+            <div className="icon-mode-row">
+              <IconPreviewBox
+                iconMode={iconMode}
+                iconPath={iconPath}
+                distro={preferredDistro}
+              />
+              <SegmentedControl<IconMode>
+                variant="compact"
+                value={iconMode}
+                onChange={setIconMode}
+                ariaLabel="窗口图标模式"
+                options={[
+                  { value: 'none', label: '原版无角标' },
+                  { value: 'auto', label: '自动角标' },
+                  { value: 'custom-badge', label: '自定义角标' },
+                  { value: 'custom-full', label: '替换整图' },
+                ]}
+              />
+            </div>
+            {(iconMode === 'custom-badge' || iconMode === 'custom-full') && (
+              <div className="inline-path">
+                <input
+                  className="field-input mono"
+                  value={iconPath}
+                  onChange={(e) => setIconPath(e.target.value)}
+                  placeholder="选择本地 .png 或 .ico 图片"
+                />
+                <button
+                  type="button"
+                  className="browse-btn"
+                  title="选择图标图片"
+                  onClick={async () => {
+                    const p = await pickIconFile(iconPath);
+                    if (p) setIconPath(p);
+                  }}
+                >
+                  <FolderOpen size={14} />
+                </button>
+              </div>
+            )}
+            <span className="hint-line">
+              {iconMode === 'none'
+                ? '保持 Antigravity 原版图标，不叠加角标。'
+                : iconMode === 'auto'
+                  ? '自动按 Windows / WSL 发行版生成右下角 Logo 角标。'
+                  : iconMode === 'custom-badge'
+                    ? '将所选 .png / .ico 图片裁成圆形徽章贴在右下角。'
+                    : '使用所选 .png / .ico 图片完整替换窗口与快捷方式图标。'}
+            </span>
+          </div>
+
           {!isEdit && (
             <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', paddingTop: 2 }}>
               <label className="check-row">
@@ -447,7 +504,7 @@ export function InstanceModal({
                   checked={createDesktopShortcut}
                   onChange={(e) => setCreateDesktopShortcut(e.target.checked)}
                 />
-                <span>创建桌面快捷方式（带环境角标图标）</span>
+                <span>创建桌面快捷方式</span>
               </label>
               <label className="check-row">
                 <input

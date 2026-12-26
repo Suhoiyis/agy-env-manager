@@ -494,6 +494,7 @@ pub fn start_background_monitor(
         let (tx, rx) = std::sync::mpsc::channel::<notify::Result<Event>>();
         let mut watcher: Option<RecommendedWatcher> = notify::recommended_watcher(tx).ok();
         let mut watched_dirs: HashSet<PathBuf> = HashSet::new();
+        let mut prev_running_keys: Vec<String> = Vec::new();
 
         loop {
             let sleep_secs = {
@@ -522,19 +523,24 @@ pub fn start_background_monitor(
                 (snap, evts, cloned, save_opt)
             };
 
+            let mut cur_running_keys: Vec<String> = Vec::new();
             {
                 let mut map = HashMap::new();
                 for item in &snapshot.managed {
                     if item.running {
-                        map.insert(
-                            normalize_win_path(&item.profile.user_data_dir),
-                            item.live_distro.clone(),
-                        );
+                        let key = normalize_win_path(&item.profile.user_data_dir);
+                        cur_running_keys.push(key.clone());
+                        map.insert(key, item.live_distro.clone());
                     }
                 }
                 if let Ok(mut guard) = running_state.lock() {
                     *guard = map;
                 }
+            }
+            cur_running_keys.sort();
+            if cur_running_keys != prev_running_keys {
+                prev_running_keys = cur_running_keys;
+                crate::tray::refresh_tray_menu(&app);
             }
 
             crate::window_icons::sync_running_window_icons(&cfg_snapshot, &snapshot);

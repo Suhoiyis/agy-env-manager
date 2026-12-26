@@ -431,37 +431,80 @@ fn clean_user_request_text(raw: &str) -> String {
     raw.trim().to_string()
 }
 
+fn extract_message_text_strict(val: &Value) -> Option<String> {
+    for key in ["content", "text", "message", "prompt"] {
+        if let Some(s) = val.get(key).and_then(|v| v.as_str()) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(s.to_string());
+            }
+        }
+        if let Some(arr) = val.get(key).and_then(|v| v.as_array()) {
+            let joined: Vec<String> = arr
+                .iter()
+                .filter_map(|item| {
+                    item.as_str()
+                        .map(|s| s.to_string())
+                        .or_else(|| item.get("text").and_then(|t| t.as_str()).map(|s| s.to_string()))
+                })
+                .collect();
+            let combined = joined.join("\n");
+            if !combined.trim().is_empty() {
+                return Some(combined);
+            }
+        }
+    }
+    None
+}
+
 fn read_transcript_preview(path: &Path) -> (String, usize) {
     let file = match File::open(path) {
         Ok(f) => f,
         Err(_) => return (String::new(), 0),
     };
     let mut count = 0usize;
-    let mut first = String::new();
+    let mut first_user = String::new();
+    let mut first_assistant = String::new();
     for line in BufReader::new(file).lines().flatten() {
         if line.trim().is_empty() {
             continue;
         }
         count += 1;
-        if first.is_empty() {
-            if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                let role = normalize_role(&v);
-                if role.eq_ignore_ascii_case("system") {
-                    continue;
-                }
-                let raw_text = extract_message_content(&v);
-                let text = if role.eq_ignore_ascii_case("user") {
-                    clean_user_request_text(&raw_text)
-                } else {
-                    raw_text
-                };
-                if !text.trim().is_empty() {
-                    first = text.trim().replace('\n', " ");
-                }
+        if !first_user.is_empty() {
+            continue;
+        }
+        if let Ok(v) = serde_json::from_str::<Value>(&line) {
+            let role = normalize_role(&v);
+            let is_user = role.eq_ignore_ascii_case("user");
+            let is_assistant = role.eq_ignore_ascii_case("assistant");
+            if !is_user && !is_assistant {
+                continue;
+            }
+            let Some(raw_text) = extract_message_text_strict(&v) else {
+                continue;
+            };
+            let cleaned = if is_user {
+                clean_user_request_text(&raw_text)
+            } else {
+                raw_text
+            };
+            let trimmed = cleaned.trim().replace('\n', " ");
+            if trimmed.is_empty() || trimmed.starts_with("{\"cache_read_tokens\"") {
+                continue;
+            }
+            if is_user {
+                first_user = trimmed;
+            } else if first_assistant.is_empty() {
+                first_assistant = trimmed;
             }
         }
     }
-    (first, count)
+    let chosen = if !first_user.is_empty() {
+        first_user
+    } else {
+        first_assistant
+    };
+    (chosen, count)
 }
 
 fn extract_message_content(val: &Value) -> String {
@@ -856,6 +899,27 @@ mod tests {
         let found = scan_brain_fallback(&env, &tmp, &HashSet::new());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, "abc12345-6789");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn skips_telemetry_json_lines_in_transcript_preview() {
+        let tmp = std::env::temp_dir().join(format!("agy-telemetry-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let transcript = tmp.join("transcript.jsonl");
+        fs::write(
+            &transcript,
+            concat!(
+                "{\"cache_read_tokens\":0,\"created_at\":\"2026-12-26T15:56:13Z\",\"input_tokens\":5949,\"model\":\"gemini\"}\n",
+                "{\"type\":\"PLANNER_RESPONSE\",\"content\":\"Assistant fallback\"}\n",
+                "{\"type\":\"USER_INPUT\",\"content\":\"<USER_REQUEST>Real prompt</USER_REQUEST>\"}\n"
+            ),
+        )
+        .unwrap();
+
+        let (preview, count) = read_transcript_preview(&transcript);
+        assert_eq!(count, 3);
+        assert_eq!(preview, "Real prompt");
         let _ = fs::remove_dir_all(&tmp);
     }
 }

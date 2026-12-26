@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Copy, Download, FolderOpen, Search, X } from 'lucide-react';
-import type {
-  ConversationDetail,
-  ConversationSummary,
-  EnvTarget,
-} from '../types/models';
+import type { ConversationDetail, ConversationSummary } from '../types/models';
 import { pickSaveFile } from '../api/bridge';
 import { EnvBadge } from '../components/EnvBadge';
 import { SegmentedControl } from '../components/SegmentedControl';
 
+export interface ConversationEnvTab {
+  key: string;
+  label: string;
+  count: number;
+}
+
 interface ConversationsViewProps {
-  environments: EnvTarget[];
+  envTabs: ConversationEnvTab[];
   conversations: ConversationSummary[];
   selectedDetail: ConversationDetail | null;
   envFilter: string;
@@ -36,7 +38,7 @@ function formatShortTime(iso: string): string {
 }
 
 export function ConversationsView({
-  environments,
+  envTabs,
   conversations,
   selectedDetail,
   envFilter,
@@ -71,18 +73,16 @@ export function ConversationsView({
   }, [conversations]);
 
   const envOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    map.set('all', '全部');
-    for (const env of environments) {
-      map.set(env.key, env.label);
-    }
-    for (const c of conversations) {
-      if (!map.has(c.envKey)) {
-        map.set(c.envKey, c.envLabel);
-      }
-    }
-    return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
-  }, [environments, conversations]);
+    const source =
+      envTabs.length > 0
+        ? envTabs
+        : grouped.map((g) => ({ key: g.envKey, label: g.envLabel, count: g.items.length }));
+    const total = source.reduce((acc, item) => acc + item.count, 0);
+    return [
+      { value: 'all', label: '全部', count: total },
+      ...source.map((item) => ({ value: item.key, label: item.label, count: item.count })),
+    ];
+  }, [envTabs, grouped]);
 
   async function handleExport() {
     if (!selectedDetail) return;

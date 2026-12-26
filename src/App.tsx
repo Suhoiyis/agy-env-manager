@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Monitor, Moon, RefreshCw, Sun } from 'lucide-react';
 import {
   adoptInstance,
   batchToggleAssets,
+  closeMainWindow,
   deleteInstance,
   dismissGuardWarning,
   exitManager,
   exportConfigBundle,
   exportConversationMarkdown,
   focusInstance,
+  getAppMetaInfo,
   getAssetsMatrix,
   getBootstrapState,
   getConversationDetail,
@@ -18,21 +19,27 @@ import {
   ingestAssetToLibrary,
   launchInstance,
   listConversations,
+  minimizeMainWindow,
+  openExternalUrl,
   openPathInExplorer,
   refreshInstances,
+  resolveCloseRequest,
   restartInstance,
   saveGlobalInstancePrefs,
   saveInstance,
   stopInstance,
+  subscribeCloseRequested,
   subscribeEnvSwitched,
   subscribeInstancesUpdated,
   syncInstanceEnv,
   syncTargetAssets,
   toggleAssetEnv,
+  toggleMaximizeMainWindow,
   updateSettings,
 } from './api/bridge';
 import type {
   AppConfig,
+  AppMetaInfo,
   AppSettingsPatch,
   AssetsMatrix,
   BatchToggleAssetsRequest,
@@ -43,14 +50,19 @@ import type {
   GuardHealthItem,
   InstanceProfile,
   InstancesSnapshot,
+  InstanceViewItem,
   NewInstanceSyncOptions,
   RunningInstance,
   SyncTargetAssetsRequest,
   ToggleAssetRequest,
 } from './types/models';
 import { SpringSidebar, type NavTab } from './components/SpringSidebar';
-import { BrandLayersIcon, SidebarToggleIcon } from './components/NavIcons';
-import { SegmentedControl } from './components/SegmentedControl';
+import { TitleBar } from './components/TitleBar';
+import { CloseConfirmModal } from './components/CloseConfirmModal';
+import { CommandPalette } from './components/CommandPalette';
+import { ProcessExplorerModal } from './components/ProcessExplorerModal';
+import { AboutModal } from './components/AboutModal';
+import { InfoModal, type InfoModalKind } from './components/InfoModal';
 import {
   applyReduceMotion,
   applyTheme,
@@ -98,6 +110,13 @@ export function App() {
   const [envFilter, setEnvFilter] = useState('all');
   const [convQuery, setConvQuery] = useState('');
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [appMeta, setAppMeta] = useState<AppMetaInfo | null>(null);
+  const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [procExplorerOpen, setProcExplorerOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [infoModal, setInfoModal] = useState<InfoModalKind | null>(null);
+  const [createSignal, setCreateSignal] = useState(0);
 
   const pushToast = useCallback((message: string, kind: Toast['kind'] = 'info') => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -146,6 +165,12 @@ export function App() {
       setLoading(false);
 
       // Load heavy WSL scans asynchronously after first paint so startup is instant.
+      getAppMetaInfo()
+        .then((meta) => setAppMeta(meta))
+        .catch(() => {
+          // Non-fatal: About/Report menu retries on demand.
+        });
+
       getGlobalInstancePrefs()
         .then((gp) => setGlobalPrefsState(gp))
         .catch(() => {
@@ -180,6 +205,7 @@ export function App() {
     let active = true;
     let unsubInst: (() => void) | undefined;
     let unsubEnv: (() => void) | undefined;
+    let unsubClose: (() => void) | undefined;
 
     void bootstrap();
 
@@ -197,12 +223,16 @@ export function App() {
           pushToast(`${evt.instanceName} 已自动跟随至 ${to}`, 'info');
         }
       });
+      unsubClose = await subscribeCloseRequested(() => {
+        if (active) setCloseModalOpen(true);
+      });
     })();
 
     return () => {
       active = false;
       unsubInst?.();
       unsubEnv?.();
+      unsubClose?.();
     };
   }, [bootstrap, pushToast]);
 
@@ -461,10 +491,17 @@ export function App() {
   }
 
   async function handleSaveSettings(patch: AppSettingsPatch) {
+    const needsMatrixRefresh =
+      patch.libraryRoot !== undefined ||
+      patch.profilesRoot !== undefined ||
+      patch.defaultWslMountMode !== undefined ||
+      patch.antigravityExe !== undefined;
     await runAction(async () => {
       const next = await updateSettings(patch);
       setConfig(next);
-      setMatrix(await getAssetsMatrix());
+      if (needsMatrixRefresh) {
+        setMatrix(await getAssetsMatrix());
+      }
     }, '设置已保存');
   }
 
@@ -491,22 +528,236 @@ export function App() {
     );
   }
 
+  async function handleResolveClose(action: 'minimize-to-tray' | 'exit', remember: boolean) {
+    setCloseModalOpen(false);
+    await runAction(async () => {
+      const next = await resolveCloseRequest(action, remember);
+      setConfig(next);
+      if (isPreviewMode) {
+        const suffix = remember ? '（已记住选择）' : '';
+        pushToast(
+          action === 'minimize-to-tray'
+            ? `预览模式：窗口将最小化到托盘${suffix}`
+            : `预览模式：程序将彻底退出${suffix}`,
+          'info',
+        );
+      }
+    });
+  }
+
+  async function ensureMeta(): Promise<AppMetaInfo> {
+    if (appMeta) return appMeta;
+    const loaded = await getAppMetaInfo();
+    setAppMeta(loaded);
+    return loaded;
+  }
+
+  async function handleOpenExternal(url: string) {
+    await runAction(() => openExternalUrl(url));
+  }
+
+  async function handleOpenDataDir(kind: 'config' | 'library' | 'profiles') {
+    try {
+      const target =
+        kind === 'library'
+          ? config?.libraryRoot
+          : kind === 'profiles'
+            ? config?.profilesRoot
+            : (await ensureMeta()).configDir;
+      if (target) {
+        await openPathInExplorer(target);
+      }
+    } catch (err) {
+      pushToast(`无法打开目录：${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+  }
+
+  async function handleOpenDocs() {
+    const meta = appMeta ?? (await ensureMeta().catch(() => null));
+    const repo = meta?.repoUrl ?? 'https://github.com/Suhoiyis/agy-env-manager';
+    await handleOpenExternal(`${repo}#readme`);
+  }
+
+  async function handleReportIssue() {
+    const meta = appMeta ?? (await ensureMeta().catch(() => null));
+    const base = meta?.issuesUrl ?? 'https://github.com/Suhoiyis/agy-env-manager/issues/new';
+    const wslInfo = snapshot?.wslDistros.length
+      ? snapshot.wslDistros.join(', ')
+      : snapshot?.wslError ?? '无';
+    const appVer = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.2.0';
+    const body = [
+      '### 问题描述',
+      '',
+      '### 环境信息',
+      `- 版本：v${meta?.version ?? appVer} (${meta?.gitCommit ?? 'unknown'})`,
+      `- 构建日期：${meta?.buildDate ?? 'unknown'}`,
+      `- 操作系统：${meta?.osInfo ?? 'Windows'}`,
+      `- Tauri / Rust：${meta?.tauriVersion ?? '2.x'} / ${meta?.rustcVersion ?? 'unknown'}`,
+      `- WSL 发行版：${wslInfo}`,
+      `- 纳管实例数：${snapshot?.managed.length ?? 0}`,
+    ].join('\n');
+    const url = `${base}?title=${encodeURIComponent('[Bug] ')}&body=${encodeURIComponent(body)}`;
+    await handleOpenExternal(url);
+  }
+
+  async function handleCopyDiagnostics() {
+    const meta = appMeta ?? (await ensureMeta().catch(() => null));
+    const appVer = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.2.0';
+    const reactVer = typeof __APP_REACT_VERSION__ !== 'undefined' ? __APP_REACT_VERSION__ : 'unknown';
+    const viteVer = typeof __APP_VITE_VERSION__ !== 'undefined' ? __APP_VITE_VERSION__ : 'unknown';
+    const wslInfo = snapshot?.wslDistros.length
+      ? snapshot.wslDistros.join(', ')
+      : snapshot?.wslError ?? '无';
+    const text = [
+      `${meta?.appName ?? 'Antigravity WSL 环境管理器'} v${meta?.version ?? appVer}`,
+      `Commit: ${meta?.gitCommit ?? 'unknown'} (${meta?.gitCommitDate ?? 'unknown'})`,
+      `Build Date: ${meta?.buildDate ?? 'unknown'}`,
+      `Tauri: ${meta?.tauriVersion ?? '2.x'} | Rust: ${meta?.rustcVersion ?? 'unknown'} | React: ${reactVer} | Vite: ${viteVer}`,
+      `OS: ${meta?.osInfo ?? 'Windows'}`,
+      `WSL Distros: ${wslInfo}`,
+      `Repo: ${meta?.repoUrl ?? 'https://github.com/Suhoiyis/agy-env-manager'}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      pushToast('已复制诊断信息');
+    } catch {
+      pushToast('复制失败，请手动复制', 'warn');
+    }
+  }
+
+  function handleFocusOrLaunch(item: InstanceViewItem) {
+    if (item.running) {
+      void handleFocus(item.profile.id);
+    } else {
+      void handleLaunch(item.profile.id);
+    }
+  }
+
+  function handleOpenConversationFromPalette(summary: ConversationSummary) {
+    setTab('conversations');
+    void handleSelectConversation(summary);
+  }
+
+  function handleCreateInstanceFromPalette() {
+    setTab('instances');
+    setCreateSignal((n) => n + 1);
+  }
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        Boolean(target?.isContentEditable);
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setPaletteOpen(true);
+        return;
+      }
+      if (e.key === 'F5') {
+        e.preventDefault();
+        void handleGlobalRefresh();
+        return;
+      }
+      if (inEditable) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault();
+        setTab('settings');
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '1') {
+        e.preventDefault();
+        setTab('instances');
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '2') {
+        e.preventDefault();
+        setTab('matrix');
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '3') {
+        e.preventDefault();
+        setTab('conversations');
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '4') {
+        e.preventDefault();
+        setTab('settings');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const renderMinimalBootChrome = () => (
+    <header className="boot-bar" data-tauri-drag-region>
+      <span className="top-crumb" data-tauri-drag-region>
+        Antigravity WSL 环境管理器
+      </span>
+      <div className="win-controls" aria-label="窗口控制">
+        <button
+          type="button"
+          className="win-btn"
+          onClick={() => void minimizeMainWindow()}
+          title="最小化"
+          aria-label="最小化"
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M0 5h10" stroke="currentColor" strokeWidth="1" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="win-btn"
+          onClick={() => void toggleMaximizeMainWindow()}
+          title="最大化"
+          aria-label="最大化"
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+            <rect x="0.5" y="0.5" width="9" height="9" stroke="currentColor" strokeWidth="1" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="win-btn close"
+          onClick={() => void closeMainWindow()}
+          title="关闭"
+          aria-label="关闭"
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M0.5 0.5L9.5 9.5M9.5 0.5L0.5 9.5" stroke="currentColor" strokeWidth="1.05" />
+          </svg>
+        </button>
+      </div>
+    </header>
+  );
+
   if (loading) {
     return (
-      <div className="empty-state" style={{ marginTop: 140 }}>
-        正在加载环境…
-      </div>
+      <>
+        {renderMinimalBootChrome()}
+        <div className="empty-state" style={{ marginTop: 140 }}>
+          正在加载环境…
+        </div>
+      </>
     );
   }
 
   if (bootError || !config || !snapshot) {
     return (
-      <div className="empty-state" style={{ marginTop: 120 }}>
-        <div style={{ marginBottom: 12 }}>初始化环境失败：{bootError ?? '未知错误'}</div>
-        <button type="button" className="btn primary" onClick={() => void bootstrap()}>
-          重试
-        </button>
-      </div>
+      <>
+        {renderMinimalBootChrome()}
+        <div className="empty-state" style={{ marginTop: 120 }}>
+          <div style={{ marginBottom: 12 }}>初始化环境失败：{bootError ?? '未知错误'}</div>
+          <button type="button" className="btn primary" onClick={() => void bootstrap()}>
+            重试
+          </button>
+        </div>
+      </>
     );
   }
 
@@ -517,8 +768,6 @@ export function App() {
       : snapshot.wslError
         ? '不可用'
         : '无 WSL';
-
-  const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
 
   return (
     <div
@@ -540,66 +789,31 @@ export function App() {
         onWidthChange={setSidebarWidth}
       />
 
-      <header className="top-bar">
-        <div className="top-left">
-          {!sidebarOpen && (
-            <>
-              <button
-                type="button"
-                className="icon-btn side-toggle"
-                onClick={() => setSidebarOpen(true)}
-                title="展开侧栏"
-                aria-label="展开侧栏"
-              >
-                <SidebarToggleIcon />
-              </button>
-              <span className="brand-mark">
-                <BrandLayersIcon size={17} />
-              </span>
-            </>
-          )}
-          <span className="top-crumb">{TAB_TITLES[tab]}</span>
-        </div>
-
-        {!sidebarOpen && (
-          <div className="top-center">
-            <SegmentedControl
-              variant="header"
-              value={tab}
-              onChange={setTab}
-              ariaLabel="主导航"
-              options={[
-                { value: 'instances', label: '实例' },
-                { value: 'matrix', label: '资产' },
-                { value: 'conversations', label: '会话' },
-                { value: 'settings', label: '设置' },
-              ]}
-            />
-          </div>
-        )}
-
-        <div className="top-actions">
-          {isPreviewMode && <span className="preview-pill">预览数据</span>}
-          <button
-            type="button"
-            className={`icon-btn ${spinning ? 'spinning' : ''}`}
-            onClick={() => void handleGlobalRefresh()}
-            title="重新扫描实例与资产"
-            aria-label="刷新"
-          >
-            <RefreshCw size={14} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={cycleTheme}
-            title={`外观：${theme === 'system' ? '跟随系统' : theme === 'dark' ? '深色' : '浅色'}（点击切换）`}
-            aria-label="切换主题"
-          >
-            <ThemeIcon size={14} />
-          </button>
-        </div>
-      </header>
+      <TitleBar
+        tab={tab}
+        title={TAB_TITLES[tab]}
+        sidebarOpen={sidebarOpen}
+        onExpandSidebar={() => setSidebarOpen(true)}
+        onSelectTab={setTab}
+        isPreviewMode={isPreviewMode}
+        spinning={spinning}
+        onRefresh={() => void handleGlobalRefresh()}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+        onOpenCommandPalette={() => setPaletteOpen(true)}
+        onOpenProcessExplorer={() => setProcExplorerOpen(true)}
+        onOpenDataDir={(kind) => void handleOpenDataDir(kind)}
+        onOpenShortcuts={() => setInfoModal('shortcuts')}
+        onOpenDocs={() => void handleOpenDocs()}
+        onReportIssue={() => void handleReportIssue()}
+        onOpenLicense={() => setInfoModal('license')}
+        onOpenPrivacy={() => setInfoModal('privacy')}
+        onOpenAbout={() => {
+          setAboutOpen(true);
+          void ensureMeta().catch(() => {});
+        }}
+        onForceExit={() => void handleExitManager()}
+      />
 
       {tab === 'instances' && (
         <InstancesView
@@ -613,6 +827,7 @@ export function App() {
           }}
           resolvedPrimaryId={globalPrefsState?.resolvedPrimaryId ?? ''}
           guardHealth={matrix?.guardHealth}
+          createSignal={createSignal}
           onEnableGuards={handleEnableGuards}
           onDismissGuardWarning={handleDismissGuardWarning}
           onSaveProfile={handleSaveProfile}
@@ -687,6 +902,57 @@ export function App() {
           onNotify={pushToast}
         />
       )}
+
+      {closeModalOpen && (
+        <CloseConfirmModal
+          onConfirm={handleResolveClose}
+          onCancel={() => setCloseModalOpen(false)}
+        />
+      )}
+
+      {paletteOpen && (
+        <CommandPalette
+          instances={snapshot.managed}
+          conversations={conversations}
+          onClose={() => setPaletteOpen(false)}
+          onFocusOrLaunchInstance={handleFocusOrLaunch}
+          onOpenConversation={handleOpenConversationFromPalette}
+          onCreateInstance={handleCreateInstanceFromPalette}
+          onOpenProcessExplorer={() => setProcExplorerOpen(true)}
+          onOpenDataDir={(kind) => void handleOpenDataDir(kind)}
+          onRefresh={() => void handleGlobalRefresh()}
+          onCycleTheme={cycleTheme}
+          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onOpenSettings={() => setTab('settings')}
+          onOpenShortcuts={() => setInfoModal('shortcuts')}
+          onReportIssue={() => void handleReportIssue()}
+          onOpenAbout={() => {
+            setAboutOpen(true);
+            void ensureMeta().catch(() => {});
+          }}
+          onForceExit={() => void handleExitManager()}
+        />
+      )}
+
+      {procExplorerOpen && (
+        <ProcessExplorerModal
+          onClose={() => setProcExplorerOpen(false)}
+          onFocusInstance={handleFocus}
+          onStopInstance={handleStop}
+          onNotify={pushToast}
+        />
+      )}
+
+      {aboutOpen && (
+        <AboutModal
+          meta={appMeta}
+          onClose={() => setAboutOpen(false)}
+          onOpenExternal={(url) => void handleOpenExternal(url)}
+          onCopyDiagnostics={handleCopyDiagnostics}
+        />
+      )}
+
+      {infoModal && <InfoModal kind={infoModal} onClose={() => setInfoModal(null)} />}
 
       <div className="toast-stack" aria-live="polite">
         {toasts.map((t) => (

@@ -50,6 +50,7 @@ interface InstancesViewProps {
   defaultIsolation: DefaultIsolationPrefs;
   resolvedPrimaryId: string;
   guardHealth?: GuardHealthReport;
+  createSignal?: number;
   onEnableGuards: (item: GuardHealthItem) => Promise<void>;
   onDismissGuardWarning: (instanceId: string) => Promise<void>;
   onSaveProfile: (
@@ -706,6 +707,7 @@ export function InstancesView({
   defaultIsolation,
   resolvedPrimaryId,
   guardHealth,
+  createSignal = 0,
   onEnableGuards,
   onDismissGuardWarning,
   onSaveProfile,
@@ -727,6 +729,12 @@ export function InstancesView({
   const [stopping, setStopping] = useState<InstanceProfile | null>(null);
   const [busyById, setBusyById] = useState<Record<string, 'launch' | 'stop' | 'restart' | 'focus'>>({});
   const [stuck, setStuck] = useState(false);
+
+  useEffect(() => {
+    if (createSignal > 0) {
+      setCreateOpen(true);
+    }
+  }, [createSignal]);
 
   async function runInstanceAction(
     id: string,

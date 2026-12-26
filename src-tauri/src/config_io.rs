@@ -7,7 +7,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::models::{
-    AppConfig, BundleResult, ExportBundleData, GlobalInstancePrefs, InstanceProfile,
+    AppConfig, BundleResult, CloseBehavior, ExportBundleData, GlobalInstancePrefs, InstanceProfile,
     LibraryManifest, MountMode,
 };
 use crate::wsl::{normalize_linux_path, normalize_win_path};
@@ -49,6 +49,7 @@ pub fn default_app_config() -> AppConfig {
         default_isolate_user_profile: true,
         global_instance_prefs: GlobalInstancePrefs::default(),
         separate_taskbar_icons: true,
+        close_behavior: CloseBehavior::Ask,
         dismissed_guard_warnings: Vec::new(),
         instances: Vec::new(),
     }

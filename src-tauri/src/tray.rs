@@ -16,6 +16,28 @@ pub fn show_main_window(app: &AppHandle) {
     }
 }
 
+pub fn toggle_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let visible = window.is_visible().unwrap_or(false);
+        let minimized = window.is_minimized().unwrap_or(false);
+        if visible && !minimized {
+            let _ = window.hide();
+            return;
+        }
+    }
+    show_main_window(app);
+}
+
+pub fn cleanup_tray_and_exit(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    state.allow_exit.store(true, Ordering::SeqCst);
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_visible(false);
+        let _ = app.remove_tray_by_id("main-tray");
+    }
+    app.exit(0);
+}
+
 pub fn build_tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let state = app.state::<AppState>();
     let instances = state
@@ -74,9 +96,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             if id == "tray:show" {
                 show_main_window(app);
             } else if id == "tray:exit" {
-                let state = app.state::<AppState>();
-                state.allow_exit.store(true, Ordering::SeqCst);
-                app.exit(0);
+                cleanup_tray_and_exit(app);
             } else if let Some(inst_id) = id.strip_prefix("focus:") {
                 let target = {
                     let state = app.state::<AppState>();
@@ -127,7 +147,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                show_main_window(tray.app_handle());
+                toggle_main_window(tray.app_handle());
             }
         });
 

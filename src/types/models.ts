@@ -63,6 +63,52 @@ export interface NewInstanceSyncOptions {
 export type AssetOrigin = 'library' | 'external' | 'auto-sync';
 export type MountMode = 'symlink' | 'copy';
 export type AutoUpdatePolicy = 'primary-only' | 'all-on' | 'all-off';
+export type CloseBehavior = 'ask' | 'minimize-to-tray' | 'exit';
+
+export interface AppMetaInfo {
+  appName: string;
+  version: string;
+  gitCommit: string;
+  gitCommitDate: string;
+  buildDate: string;
+  tauriVersion: string;
+  rustcVersion: string;
+  osInfo: string;
+  author: string;
+  repoUrl: string;
+  issuesUrl: string;
+  licenseName: string;
+  configDir: string;
+  profilesRoot: string;
+  libraryRoot: string;
+}
+
+export interface ProcessChildEntry {
+  pid: number;
+  name: string;
+  role: string;
+  memoryBytes: number;
+}
+
+export interface ProcessTreeEntry {
+  id: string;
+  kind: 'manager' | 'instance' | 'unmanaged';
+  name: string;
+  instanceId: string | null;
+  distro: string;
+  pid: number;
+  cdpPort: string;
+  startTime: string;
+  memoryBytes: number;
+  processCount: number;
+  children: ProcessChildEntry[];
+}
+
+export interface ProcessExplorerSnapshot {
+  collectedAt: string;
+  totalMemoryBytes: number;
+  entries: ProcessTreeEntry[];
+}
 
 export interface GlobalInstancePrefs {
   initialized: boolean;
@@ -157,6 +203,7 @@ export interface AppConfig {
   defaultIsolateUserProfile: boolean;
   globalInstancePrefs?: GlobalInstancePrefs;
   separateTaskbarIcons?: boolean;
+  closeBehavior?: CloseBehavior;
   dismissedGuardWarnings?: string[];
   instances: InstanceProfile[];
 }
@@ -171,6 +218,7 @@ export interface AppSettingsPatch {
   defaultIsolateConversations?: boolean;
   defaultIsolateUserProfile?: boolean;
   separateTaskbarIcons?: boolean;
+  closeBehavior?: CloseBehavior;
 }
 
 export interface InstancesSnapshot {

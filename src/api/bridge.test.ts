@@ -5,6 +5,7 @@ import {
   createInstanceShortcut,
   dismissGuardWarning,
   focusInstance,
+  getAppMetaInfo,
   getAssetsMatrix,
   getAutostartEnabled,
   getBootstrapState,
@@ -13,12 +14,15 @@ import {
   getInstancePrefsStatus,
   getInstanceRemoteControl,
   getInstanceShortcuts,
+  getProcessExplorer,
   ingestAllExternalToLibrary,
   ingestAssetToLibrary,
   listConversations,
+  openExternalUrl,
   previewInstanceIcon,
   removeInstanceShortcut,
   resetMockStoreForTests,
+  resolveCloseRequest,
   restartInstance,
   saveGlobalInstancePrefs,
   saveInstance,
@@ -426,5 +430,33 @@ describe('IPC bridge (preview fallback)', () => {
     expect(await setAutostartEnabled(true)).toBe(true);
     expect(await getAutostartEnabled()).toBe(true);
     expect(await setAutostartEnabled(false)).toBe(false);
+  });
+
+  it('supports close behavior settings, resolveCloseRequest, app meta, process explorer, and URL validation', async () => {
+    const boot = await getBootstrapState();
+    expect(boot.config.closeBehavior).toBe('ask');
+
+    const stayUnchanged = await resolveCloseRequest('minimize-to-tray', false);
+    expect(stayUnchanged.closeBehavior).toBe('ask');
+
+    const remembered = await resolveCloseRequest('exit', true);
+    expect(remembered.closeBehavior).toBe('exit');
+
+    const updated = await updateSettings({ closeBehavior: 'minimize-to-tray' });
+    expect(updated.closeBehavior).toBe('minimize-to-tray');
+
+    const meta = await getAppMetaInfo();
+    expect(meta.author).toBe('Suhoiyis');
+    expect(meta.licenseName).toBe('MIT');
+    expect(meta.repoUrl).toBe('https://github.com/Suhoiyis/agy-env-manager');
+
+    const explorer = await getProcessExplorer();
+    expect(explorer.entries.some((e) => e.kind === 'manager')).toBe(true);
+    expect(explorer.entries.some((e) => e.kind === 'instance')).toBe(true);
+    expect(explorer.totalMemoryBytes).toBeGreaterThan(0);
+
+    await expect(openExternalUrl('http://example.com')).rejects.toThrow(/https/);
+    await expect(openExternalUrl('javascript:alert(1)')).rejects.toThrow(/https/);
+    await expect(openExternalUrl('https://example.com/a\nb')).rejects.toThrow(/https/);
   });
 });

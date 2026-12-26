@@ -1,3 +1,4 @@
+mod app_info;
 mod assets_library;
 mod autostart;
 mod config_io;
@@ -5,6 +6,7 @@ mod conversations;
 mod instance_prefs;
 mod instances;
 mod models;
+mod process_explorer;
 mod tray;
 mod window_icons;
 mod wsl;
@@ -16,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::Local;
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use uuid::Uuid;
 
 use crate::config_io::{
@@ -28,12 +30,13 @@ use crate::instances::{
     stop_profile,
 };
 use crate::models::{
-    AppConfig, AppSettingsPatch, AssetKind, AssetOrigin, AssetsMatrix, BatchToggleAssetsRequest,
-    BootstrapState, BundleResult, ConversationDetail, ConversationSummary, EnvPolicy,
-    GlobalInstancePrefs, GlobalPrefsState, GlobalPrefsSyncResult, IconMode, InstancePrefsStatus,
-    InstanceProfile, InstancesSnapshot, LibraryManifest, NewInstanceSyncOptions,
-    RemoteControlSettings, RunningInstance, ShortcutStatus, SyncInstancePrefsResult, SyncMode,
-    SyncTargetAssetsRequest, ToggleAssetRequest, UpdateRemoteControlRequest,
+    AppConfig, AppMetaInfo, AppSettingsPatch, AssetKind, AssetOrigin, AssetsMatrix,
+    BatchToggleAssetsRequest, BootstrapState, BundleResult, CloseBehavior, ConversationDetail,
+    ConversationSummary, EnvPolicy, GlobalInstancePrefs, GlobalPrefsState, GlobalPrefsSyncResult,
+    IconMode, InstancePrefsStatus, InstanceProfile, InstancesSnapshot, LibraryManifest,
+    NewInstanceSyncOptions, ProcessExplorerSnapshot, RemoteControlSettings, RunningInstance,
+    ShortcutStatus, SyncInstancePrefsResult, SyncMode, SyncTargetAssetsRequest, ToggleAssetRequest,
+    UpdateRemoteControlRequest,
 };
 use crate::wsl::normalize_win_path;
 
@@ -832,6 +835,10 @@ async fn export_conversation_markdown(
 
 #[tauri::command]
 fn open_path_in_explorer(path: String) -> Result<(), String> {
+    let target = Path::new(&path);
+    if !target.exists() {
+        return Err(format!("目录尚不存在：{path}"));
+    }
     std::process::Command::new("explorer.exe")
         .arg(&path)
         .spawn()
@@ -871,6 +878,9 @@ fn update_settings(
     }
     if let Some(v) = patch.separate_taskbar_icons {
         cfg.separate_taskbar_icons = v;
+    }
+    if let Some(v) = patch.close_behavior {
+        cfg.close_behavior = v;
     }
     save_app_config(&cfg)?;
     Ok(cfg.clone())
@@ -1091,9 +1101,69 @@ async fn import_config_bundle(
 }
 
 #[tauri::command]
-fn exit_manager(app: AppHandle, state: State<'_, AppState>) {
-    state.allow_exit.store(true, Ordering::SeqCst);
-    app.exit(0);
+async fn get_app_meta_info(state: State<'_, AppState>) -> Result<AppMetaInfo, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    run_blocking(move || {
+        let cfg = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
+        Ok(app_info::collect_app_meta_info(&cfg))
+    })
+    .await
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    app_info::open_external_url(&url)
+}
+
+#[tauri::command]
+async fn get_process_explorer(
+    state: State<'_, AppState>,
+) -> Result<ProcessExplorerSnapshot, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    run_blocking(move || {
+        let cfg = cfg_arc.lock().map_err(|e| e.to_string())?.clone();
+        process_explorer::collect_process_explorer(&cfg)
+    })
+    .await
+}
+
+#[tauri::command]
+fn resolve_close_request(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    action: String,
+    remember: bool,
+) -> Result<AppConfig, String> {
+    let chosen = match action.as_str() {
+        "minimize-to-tray" => CloseBehavior::MinimizeToTray,
+        "exit" => CloseBehavior::Exit,
+        _ => return Err(format!("未知的关闭动作：{action}")),
+    };
+    let updated_cfg = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        if remember {
+            cfg.close_behavior = chosen.clone();
+            save_app_config(&cfg)?;
+        }
+        cfg.clone()
+    };
+    match chosen {
+        CloseBehavior::MinimizeToTray => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.hide();
+            }
+        }
+        CloseBehavior::Exit => {
+            tray::cleanup_tray_and_exit(&app);
+        }
+        CloseBehavior::Ask => {}
+    }
+    Ok(updated_cfg)
+}
+
+#[tauri::command]
+fn exit_manager(app: AppHandle) {
+    tray::cleanup_tray_and_exit(&app);
 }
 
 fn parse_launch_instance_arg() -> Option<String> {
@@ -1193,9 +1263,28 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();
-                if !state.allow_exit.load(Ordering::SeqCst) {
-                    api.prevent_close();
-                    let _ = window.hide();
+                if state.allow_exit.load(Ordering::SeqCst) {
+                    return;
+                }
+                let behavior = state
+                    .config
+                    .lock()
+                    .map(|c| c.close_behavior.clone())
+                    .unwrap_or(CloseBehavior::Ask);
+                api.prevent_close();
+                match behavior {
+                    CloseBehavior::MinimizeToTray => {
+                        let _ = window.hide();
+                    }
+                    CloseBehavior::Exit => {
+                        tray::cleanup_tray_and_exit(window.app_handle());
+                    }
+                    CloseBehavior::Ask => {
+                        let _ = window.show();
+                        let _ = window.unminimize();
+                        let _ = window.set_focus();
+                        let _ = window.emit("app://close-requested", ());
+                    }
                 }
             }
         })
@@ -1236,6 +1325,10 @@ pub fn run() {
             get_autostart_enabled,
             set_autostart_enabled,
             dismiss_guard_warning,
+            get_app_meta_info,
+            open_external_url,
+            get_process_explorer,
+            resolve_close_request,
             exit_manager,
         ])
         .run(tauri::generate_context!())

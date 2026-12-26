@@ -1,8 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type {
   AppConfig,
+  AppMetaInfo,
   AppSettingsPatch,
   AssetKind,
   AssetsMatrix,
@@ -22,6 +24,7 @@ import type {
   InstancesSnapshot,
   MountMode,
   NewInstanceSyncOptions,
+  ProcessExplorerSnapshot,
   RemoteControlSettings,
   RunningInstance,
   ShortcutStatus,
@@ -43,10 +46,12 @@ export function isTauriRuntime(): boolean {
 
 let mockStore: MockStore = createInitialMockStore();
 let mockAutostartEnabled = false;
+const previewCloseListeners = new Set<() => void>();
 
 export function resetMockStoreForTests(): void {
   mockStore = createInitialMockStore();
   mockAutostartEnabled = false;
+  previewCloseListeners.clear();
 }
 
 function buildMockInstancesSnapshot(): InstancesSnapshot {
@@ -1091,4 +1096,168 @@ export async function subscribeEnvSwitched(
 ): Promise<() => void> {
   if (!isTauriRuntime()) return () => {};
   return listen<EnvSwitchedEvent>('env-switched', (event) => cb(event.payload));
+}
+
+export async function getAppMetaInfo(): Promise<AppMetaInfo> {
+  if (isTauriRuntime()) {
+    return invoke<AppMetaInfo>('get_app_meta_info');
+  }
+  return {
+    appName: 'Antigravity WSL 环境管理器',
+    version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.2.0',
+    gitCommit: '29e41b2',
+    gitCommitDate: '2026-12-27',
+    buildDate: '2026-12-27',
+    tauriVersion: '2.2.0',
+    rustcVersion: '1.84.0',
+    osInfo: 'Windows 11 Preview · x86_64',
+    author: 'Suhoiyis',
+    repoUrl: 'https://github.com/Suhoiyis/agy-env-manager',
+    issuesUrl: 'https://github.com/Suhoiyis/agy-env-manager/issues/new',
+    licenseName: 'MIT',
+    configDir: 'C:\\Users\\32188\\AppData\\Roaming\\AgyEnvManager',
+    profilesRoot: mockStore.config.profilesRoot,
+    libraryRoot: mockStore.config.libraryRoot,
+  };
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 4096 || !trimmed.startsWith('https://') || /[\s\x00-\x1f]/.test(trimmed)) {
+    throw new Error('仅允许打开合法的 https:// 外部链接');
+  }
+  if (isTauriRuntime()) {
+    return invoke<void>('open_external_url', { url: trimmed });
+  }
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    window.open(trimmed, '_blank', 'noopener,noreferrer');
+  }
+}
+
+export async function getProcessExplorer(): Promise<ProcessExplorerSnapshot> {
+  if (isTauriRuntime()) {
+    return invoke<ProcessExplorerSnapshot>('get_process_explorer');
+  }
+  const now = new Date();
+  const collectedAt = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+  const mb = (n: number) => n * 1024 * 1024;
+  const entries: ProcessExplorerSnapshot['entries'] = [
+    {
+      id: 'manager',
+      kind: 'manager',
+      name: 'AGY 环境管理器（自身）',
+      instanceId: null,
+      distro: '',
+      pid: 12040,
+      cdpPort: '',
+      startTime: '2026-12-27 04:00:00',
+      memoryBytes: mb(86),
+      processCount: 4,
+      children: [
+        { pid: 12088, name: 'msedgewebview2.exe', role: 'WebView2 渲染', memoryBytes: mb(48) },
+        { pid: 12040, name: 'agy-env-manager.exe', role: '管理器主进程', memoryBytes: mb(18) },
+        { pid: 12104, name: 'msedgewebview2.exe', role: 'WebView2 GPU', memoryBytes: mb(14) },
+        { pid: 12120, name: 'msedgewebview2.exe', role: 'WebView2 工具', memoryBytes: mb(6) },
+      ],
+    },
+  ];
+  for (const inst of mockStore.config.instances) {
+    const ri = mockStore.runningByUd[normalizeMockPath(inst.userDataDir)];
+    if (!ri) continue;
+    const baseMem = 340 + (ri.pid % 90);
+    entries.push({
+      id: `pid:${ri.pid}`,
+      kind: 'instance',
+      name: inst.name,
+      instanceId: inst.id,
+      distro: ri.stateDistro || ri.distro,
+      pid: ri.pid,
+      cdpPort: ri.cdpPort,
+      startTime: ri.startTime,
+      memoryBytes: mb(baseMem),
+      processCount: 4,
+      children: [
+        { pid: ri.pid + 12, name: 'Antigravity.exe', role: '渲染进程', memoryBytes: mb(Math.round(baseMem * 0.56)) },
+        { pid: ri.pid, name: 'Antigravity.exe', role: '主进程', memoryBytes: mb(Math.round(baseMem * 0.22)) },
+        { pid: ri.pid + 24, name: 'Antigravity.exe', role: 'GPU 进程', memoryBytes: mb(Math.round(baseMem * 0.14)) },
+        { pid: ri.pid + 39, name: 'Antigravity.exe', role: '语言服务 / Sidecar', memoryBytes: mb(Math.round(baseMem * 0.08)) },
+      ],
+    });
+  }
+  for (const ri of mockStore.unmanaged) {
+    entries.push({
+      id: `pid:${ri.pid}`,
+      kind: 'unmanaged',
+      name: ri.distro ? `未纳管 WSL-${ri.distro} (PID ${ri.pid})` : `未纳管实例 (PID ${ri.pid})`,
+      instanceId: null,
+      distro: ri.stateDistro || ri.distro,
+      pid: ri.pid,
+      cdpPort: ri.cdpPort,
+      startTime: ri.startTime,
+      memoryBytes: mb(220),
+      processCount: 2,
+      children: [
+        { pid: ri.pid + 8, name: 'Antigravity.exe', role: '渲染进程', memoryBytes: mb(148) },
+        { pid: ri.pid, name: 'Antigravity.exe', role: '主进程', memoryBytes: mb(72) },
+      ],
+    });
+  }
+  return {
+    collectedAt,
+    totalMemoryBytes: entries.reduce((sum, e) => sum + e.memoryBytes, 0),
+    entries,
+  };
+}
+
+export async function resolveCloseRequest(
+  action: 'minimize-to-tray' | 'exit',
+  remember: boolean,
+): Promise<AppConfig> {
+  if (isTauriRuntime()) {
+    return invoke<AppConfig>('resolve_close_request', { action, remember });
+  }
+  if (remember) {
+    mockStore.config.closeBehavior = action;
+  }
+  return { ...mockStore.config, instances: [...mockStore.config.instances] };
+}
+
+export async function subscribeCloseRequested(cb: () => void): Promise<() => void> {
+  if (isTauriRuntime()) {
+    return listen<void>('app://close-requested', () => cb());
+  }
+  previewCloseListeners.add(cb);
+  return () => {
+    previewCloseListeners.delete(cb);
+  };
+}
+
+export async function minimizeMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await getCurrentWindow().minimize();
+}
+
+export async function toggleMaximizeMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await getCurrentWindow().toggleMaximize();
+}
+
+export async function isMainWindowMaximized(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return getCurrentWindow().isMaximized();
+}
+
+export async function closeMainWindow(): Promise<void> {
+  if (isTauriRuntime()) {
+    await getCurrentWindow().close();
+    return;
+  }
+  if ((mockStore.config.closeBehavior ?? 'ask') === 'ask') {
+    previewCloseListeners.forEach((fn) => fn());
+  }
+}
+
+export async function subscribeWindowResized(cb: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return getCurrentWindow().onResized(() => cb());
 }

@@ -257,6 +257,68 @@ impl Default for GlobalInstancePrefs {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum CloseBehavior {
+    #[default]
+    Ask,
+    MinimizeToTray,
+    Exit,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppMetaInfo {
+    pub app_name: String,
+    pub version: String,
+    pub git_commit: String,
+    pub git_commit_date: String,
+    pub build_date: String,
+    pub tauri_version: String,
+    pub rustc_version: String,
+    pub os_info: String,
+    pub author: String,
+    pub repo_url: String,
+    pub issues_url: String,
+    pub license_name: String,
+    pub config_dir: String,
+    pub profiles_root: String,
+    pub library_root: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessChildEntry {
+    pub pid: u32,
+    pub name: String,
+    pub role: String,
+    pub memory_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessTreeEntry {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub instance_id: Option<String>,
+    pub distro: String,
+    pub pid: u32,
+    pub cdp_port: String,
+    pub start_time: String,
+    pub memory_bytes: u64,
+    pub process_count: usize,
+    pub children: Vec<ProcessChildEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessExplorerSnapshot {
+    pub collected_at: String,
+    pub total_memory_bytes: u64,
+    pub entries: Vec<ProcessTreeEntry>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -277,6 +339,8 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub separate_taskbar_icons: bool,
     #[serde(default)]
+    pub close_behavior: CloseBehavior,
+    #[serde(default)]
     pub dismissed_guard_warnings: Vec<String>,
     pub instances: Vec<InstanceProfile>,
 }
@@ -293,6 +357,7 @@ pub struct AppSettingsPatch {
     pub default_isolate_conversations: Option<bool>,
     pub default_isolate_user_profile: Option<bool>,
     pub separate_taskbar_icons: Option<bool>,
+    pub close_behavior: Option<CloseBehavior>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

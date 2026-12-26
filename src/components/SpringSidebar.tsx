@@ -188,7 +188,7 @@ export function SpringSidebar({
 
   return (
     <aside className={`sidebar ${open ? '' : 'closed'}`} aria-label="侧边导航">
-      <div className="side-top">
+      <div className="side-top" data-tauri-drag-region>
         <button
           type="button"
           className="icon-btn side-toggle on"
@@ -198,11 +198,15 @@ export function SpringSidebar({
         >
           <SidebarToggleIcon />
         </button>
-        <div className={`brand ${brandPlay.playClass}`} onMouseEnter={brandPlay.trigger}>
-          <span className="brand-mark">
+        <div
+          className={`brand ${brandPlay.playClass}`}
+          onMouseEnter={brandPlay.trigger}
+          data-tauri-drag-region
+        >
+          <span className="brand-mark" data-tauri-drag-region>
             <BrandLayersIcon size={17} />
           </span>
-          <span>AGY 环境管理</span>
+          <span data-tauri-drag-region>AGY 环境管理</span>
         </div>
       </div>
 

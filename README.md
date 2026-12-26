@@ -20,6 +20,13 @@
 - **远程控制按实例独立管理**：单独开关各实例的 `remoteControlEnabled` 与设备显示名，避免本地多实例之间串对话。
 - **开机静默自启**：设置页支持「开机自动启动（静默驻留托盘）」（通过 `--minimized` 写入当前用户启动项，无需管理员权限）。
 
+### 2. 自绘融合顶栏、托盘关闭策略与实用工具
+- **Win11 极简融合自绘顶栏（44px）**：取消系统原生标题栏，保留原生阴影与边缘缩放；右侧提供 Win11 风格最小化 / 最大化 / 关闭三键与 `⋯` 应用菜单。
+- **托盘常驻与关闭行为策略**：运行时常驻托盘，左键单击切换主窗口显隐；首次点击关闭弹出提示框选择「最小化到托盘」或「直接退出程序」（支持记住选择、设置页随时调整），彻底退出时主动移除托盘图标避免残留。
+- **命令与快速搜索（`Ctrl+K` / `Ctrl+Shift+P`）**：支持一键搜索并启动/前置实例、跳转历史会话或执行应用动作。
+- **进程资源管理器**：按实例聚合展示管理器自身（含 WebView2）与各运行中 `Antigravity.exe` 的内存占用、子进程数与明细，支持每 3 秒自动刷新、一键前置或停止。
+- **关于、反馈与合规信息**：内置「关于」（版本号、Git Commit、提交/构建日期、技术栈版本、作者与仓库链接及复制诊断信息）、GitHub 问题反馈预填、快捷键与贴士、本地隐私说明与 MIT 许可证查看。
+
 ### 2. 任务栏独立图标与快捷方式
 - **每个实例独立四选一（含实时预览）**：在新建或编辑实例时，可分别为每个实例选择 **原版无角标**、**自动角标**（来自 **Simple Icons（CC0 公共领域）** 的发行版标准 Logo：Windows / Arch / Ubuntu / Debian / Fedora / Kali / openSUSE / Alpine / NixOS / Manjaro / CentOS / Rocky / 通用 Linux）、**自定义角标**（上传 `.png` / `.ico` 裁成圆形徽章）或 **替换整图**，并实时预览合成效果；实例详情页提供「有未保存更改」提示与一键「还原」。
 - **任务栏独立分组**：可在设置页开关「任务栏拆分为独立分组」，开启后不同实例各自独立成组，不再叠成同一个按钮。
@@ -91,5 +98,6 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## 致谢与许可
 
+- 本项目基于 [MIT License](LICENSE) 开源（Copyright © 2026 Suhoiyis）。
 - 应用主图标（`src-tauri/icons/app-icon.svg`、`public/favicon.svg` 及导出的 PNG / `icon.ico`）为本项目原创矢量设计。
 - Linux 发行版角标 PNG 光栅化自 [Simple Icons](https://github.com/simple-icons/simple-icons)（CC0 1.0 Universal Public Domain），详请参阅 `src-tauri/assets/distro-badges/ATTRIBUTION.txt`。

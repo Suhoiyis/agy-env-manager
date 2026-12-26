@@ -4,6 +4,7 @@ import type {
   AppConfig,
   AppSettingsPatch,
   AutoUpdatePolicy,
+  CloseBehavior,
   GlobalInstancePrefs,
   GlobalPrefsState,
   InstanceViewItem,
@@ -687,6 +688,30 @@ export function SettingsView({
         <h2>管理器</h2>
       </div>
       <div className="list">
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">关闭窗口时的行为</div>
+              <div className="pref-sub">
+                点击右上角「×」或按 Alt+F4 时的默认动作；直接退出时托盘图标会一并移除
+              </div>
+            </div>
+            <div className="pref-ctl">
+              <SegmentedControl<CloseBehavior>
+                variant="compact"
+                value={config.closeBehavior ?? 'ask'}
+                onChange={(next) => {
+                  void onSaveSettings({ closeBehavior: next });
+                }}
+                options={[
+                  { value: 'ask', label: '每次询问' },
+                  { value: 'minimize-to-tray', label: '最小化到托盘' },
+                  { value: 'exit', label: '直接退出' },
+                ]}
+              />
+            </div>
+          </div>
+        </div>
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">

@@ -24,6 +24,7 @@ export interface MockStore {
     { keepComputerAwake: boolean; runInBackground: boolean; autoCheckForUpdates: boolean }
   >;
   notifByConfigKey: Record<string, { enableNotifications: boolean; enableSounds: boolean }>;
+  shortcutsByInstanceId: Record<string, { desktopExists: boolean; startMenuExists: boolean }>;
 }
 
 export function createInitialMockStore(): MockStore {
@@ -40,6 +41,7 @@ export function createInitialMockStore(): MockStore {
     isolateConversations: true,
     homeDir: '',
     wslHomeDir: '',
+    iconMode: 'auto',
     iconPath: '',
     createdAt: '2026-12-24T10:15:00+08:00',
   };
@@ -57,6 +59,7 @@ export function createInitialMockStore(): MockStore {
     isolateConversations: true,
     homeDir: '',
     wslHomeDir: '',
+    iconMode: 'auto',
     iconPath: '',
     createdAt: '2026-12-24T11:30:00+08:00',
   };
@@ -385,6 +388,8 @@ export function createInitialMockStore(): MockStore {
         autoUpdatePolicy: 'primary-only',
         primaryInstanceId: '',
       },
+      separateTaskbarIcons: true,
+      dismissedGuardWarnings: [],
       instances: [archProfile, ubuntuProfile],
     },
     wslDistros: ['Ubuntu', 'archlinux'],
@@ -462,6 +467,7 @@ export function createInitialMockStore(): MockStore {
         enableSounds: true,
       },
     },
+    shortcutsByInstanceId: {},
     conversations: [
       {
         summary: conv1,
@@ -546,6 +552,32 @@ export function normalizeMockPath(path: string): string {
 }
 
 export function buildMockMatrix(store: MockStore): AssetsMatrix {
+  const guardNames = ['agy-powertools-mods-delete-guard', 'agy-powertools-mods-command-guard'];
+  const winEnvs = store.environments.filter((e) => e.kind === 'windows');
+  const windowsEnabledGuards = guardNames.filter((name) => {
+    const row = store.matrixRows.find((r) => r.id === `plugin:${name}`);
+    return Boolean(row && winEnvs.some((e) => row.cells[e.key]?.enabled));
+  });
+  const dismissed = new Set(store.config.dismissedGuardWarnings ?? []);
+  const items = windowsEnabledGuards.length
+    ? store.environments
+        .filter((e) => e.targetType === 'instance' && e.kind === 'wsl' && e.instanceId && !dismissed.has(e.instanceId))
+        .map((env) => {
+          const missingGuards = windowsEnabledGuards.filter((name) => {
+            const row = store.matrixRows.find((r) => r.id === `plugin:${name}`);
+            return !row?.cells[env.key]?.enabled;
+          });
+          return {
+            instanceId: env.instanceId!,
+            instanceName: env.label,
+            distro: env.distro,
+            envKey: env.key,
+            missingGuards,
+          };
+        })
+        .filter((item) => item.missingGuards.length > 0)
+    : [];
+
   return {
     environments: store.environments.map((env) => ({ ...env, sharedWith: [...env.sharedWith] })),
     rows: store.matrixRows.map((row) => ({
@@ -555,5 +587,9 @@ export function buildMockMatrix(store: MockStore): AssetsMatrix {
       ),
     })),
     warnings: [],
+    guardHealth: {
+      windowsEnabledGuards,
+      items,
+    },
   };
 }

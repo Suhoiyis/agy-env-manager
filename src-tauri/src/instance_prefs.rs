@@ -640,6 +640,7 @@ mod tests {
             isolate_conversations: true,
             home_dir: String::new(),
             wsl_home_dir: String::new(),
+            icon_mode: crate::models::IconMode::Auto,
             icon_path: String::new(),
             created_at: String::new(),
         }
@@ -657,6 +658,8 @@ mod tests {
             default_isolate_conversations: true,
             default_isolate_user_profile: true,
             global_instance_prefs: GlobalInstancePrefs::default(),
+            separate_taskbar_icons: true,
+            dismissed_guard_warnings: Vec::new(),
             instances,
         }
     }

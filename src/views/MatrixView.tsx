@@ -22,6 +22,7 @@ import type {
   AssetsMatrix,
   BatchToggleAssetsRequest,
   EnvTarget,
+  GuardHealthItem,
   MountMode,
   SyncMode,
   SyncTargetAssetsRequest,
@@ -30,6 +31,7 @@ import type {
 import { EnvBadge } from '../components/EnvBadge';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { ConfirmActionModal } from '../components/ConfirmActionModal';
+import { GuardHealthBanner } from '../components/GuardHealthBanner';
 
 interface MatrixViewProps {
   matrix: AssetsMatrix;
@@ -39,6 +41,8 @@ interface MatrixViewProps {
   onSyncTarget: (request: SyncTargetAssetsRequest) => Promise<void>;
   onIngest: (assetId: string, sourceEnvKey?: string) => Promise<void>;
   onIngestAllExternal: () => Promise<void>;
+  onEnableGuards: (item: GuardHealthItem) => Promise<void>;
+  onDismissGuardWarning: (instanceId: string) => Promise<void>;
   onOpenFolder: (path: string) => Promise<void>;
 }
 
@@ -127,6 +131,8 @@ export function MatrixView({
   onSyncTarget,
   onIngest,
   onIngestAllExternal,
+  onEnableGuards,
+  onDismissGuardWarning,
   onOpenFolder,
 }: MatrixViewProps) {
   const [kindFilter, setKindFilter] = useState<'all' | AssetKind>('all');
@@ -610,6 +616,12 @@ export function MatrixView({
           )}
         </div>
       )}
+
+      <GuardHealthBanner
+        report={matrix.guardHealth}
+        onEnableGuards={onEnableGuards}
+        onDismiss={onDismissGuardWarning}
+      />
 
       {activeTarget && activeTarget.sharedWith.length > 0 && (
         <div className="notice-bar info">

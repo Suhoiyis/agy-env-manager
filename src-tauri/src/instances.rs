@@ -514,11 +514,12 @@ pub fn start_background_monitor(
             while rx.try_recv().is_ok() {}
 
             let (running, distros, wsl_err) = collect_live_environment();
-            let (snapshot, events, cfg_to_save) = {
+            let (snapshot, events, cfg_snapshot, cfg_to_save) = {
                 let mut cfg = config_state.lock().unwrap_or_else(|e| e.into_inner());
                 let (snap, evts, dirty) = reconcile_instances(&mut cfg, running, distros, wsl_err);
-                let save_opt = if dirty { Some(cfg.clone()) } else { None };
-                (snap, evts, save_opt)
+                let cloned = cfg.clone();
+                let save_opt = if dirty { Some(cloned.clone()) } else { None };
+                (snap, evts, cloned, save_opt)
             };
 
             {
@@ -535,6 +536,8 @@ pub fn start_background_monitor(
                     *guard = map;
                 }
             }
+
+            crate::window_icons::sync_running_window_icons(&cfg_snapshot, &snapshot);
 
             if let Some(cfg) = cfg_to_save {
                 let _ = save_app_config(&cfg);
@@ -575,6 +578,8 @@ mod tests {
             default_isolate_conversations: true,
             default_isolate_user_profile: true,
             global_instance_prefs: crate::models::GlobalInstancePrefs::default(),
+            separate_taskbar_icons: true,
+            dismissed_guard_warnings: Vec::new(),
             instances: vec![
                 InstanceProfile {
                     id: "1".into(),
@@ -589,6 +594,7 @@ mod tests {
                     isolate_conversations: true,
                     home_dir: String::new(),
                     wsl_home_dir: String::new(),
+                    icon_mode: crate::models::IconMode::Auto,
                     icon_path: String::new(),
                     created_at: String::new(),
                 },
@@ -605,6 +611,7 @@ mod tests {
                     isolate_conversations: true,
                     home_dir: String::new(),
                     wsl_home_dir: String::new(),
+                    icon_mode: crate::models::IconMode::Auto,
                     icon_path: String::new(),
                     created_at: String::new(),
                 },
@@ -660,6 +667,8 @@ mod tests {
             default_isolate_conversations: true,
             default_isolate_user_profile: true,
             global_instance_prefs: crate::models::GlobalInstancePrefs::default(),
+            separate_taskbar_icons: true,
+            dismissed_guard_warnings: Vec::new(),
             instances: Vec::new(),
         };
         let running = vec![
@@ -703,6 +712,7 @@ mod tests {
             isolate_conversations: true,
             home_dir: r"D:\AGY-Profiles\Win1\Home".into(),
             wsl_home_dir: String::new(),
+            icon_mode: crate::models::IconMode::Auto,
             icon_path: String::new(),
             created_at: String::new(),
         };

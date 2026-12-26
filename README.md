@@ -1,24 +1,83 @@
 # Antigravity WSL 环境管理器
 
-面向 **Windows + WSL 多环境并行开发**的 Antigravity 桌面控制中心。
+面向 **Windows + 多 WSL 并行开发**的 Antigravity 桌面控制中心，基于 **Tauri v2（Rust + React/TypeScript）** 构建。采用原创 **Windows 11 Fluent Mist** 视觉语言，低常驻内存，支持系统托盘驻留与 Windows 自动化打包分发。
 
-当前正从早期的 C# WinForms 原型转向正式的 **Tauri v2（Rust + React/TypeScript）** 桌面端；在正式脚手架搭建前，旧版 WinForms 工具已修复并编译归档到 `legacy-winforms/` 供过渡使用。
+## 核心功能
+
+### 1. 实例接管与多开隔离
+- **自动发现与接管**：实时枚举运行中的 `Antigravity.exe` 主进程、CDP 端口与 `wsl_state.json`，支持一键纳管。
+- **动态环境追踪**：支持「自动跟随」与「锁定环境」（偏离时告警并提供同步 / 切回重启）。
+- **自定义多开隔离**：支持在 Windows 与多个 WSL 发行版下各自多开；可分别勾选隔离 `.gemini/config`（插件与 Skills）、`.gemini/antigravity`（会话与产物）以及 `USERPROFILE`。
+- **WSL 租约自动恢复**：扫描或同步完成后，自动关闭扫描前处于 `Stopped` 状态的发行版，不打扰原本就在运行的发行版。
+- **远程控制按实例独立管理**：单独开关各实例的 `remoteControlEnabled` 与设备显示名，避免本地多实例之间串对话。
+
+### 2. 任务栏独立图标与快捷方式
+- **Chrome 风格右下角环境角标**：自动读取本机 Antigravity 原图标，合成来自 **Simple Icons（CC0 公共领域）** 的发行版标准 Logo（Windows / Arch / Ubuntu / Debian / Fedora / Kali / openSUSE / Alpine / NixOS / Manjaro / CentOS / Rocky / 通用 Linux），按实例分配独立任务栏分组，不再叠成同一个按钮。
+- **支持自定义图片**：可选本地 `.png` / `.ico` 作为右下角圆形角标或直接替换整张窗口图标。
+- **桌面 & 开始菜单快捷方式**：新建或编辑实例时可一键创建桌面 / 开始菜单快捷方式（通过 `--launch-instance <id>` 轻量直启，自动带齐环境变量并应用带角标图标）。添加到开始菜单后，按 `Win` 键搜索实例名右键即可固定到「开始」屏幕或任务栏。
+
+### 3. 全链路资产同步与独立总库
+- **完整覆盖 Antigravity 五大自定义体系**：**Skills**、**插件**、**独立 MCP（`mcp_config.json`）**、**全局 Rules（`GEMINI.md` / `AGENTS.md` / `rules/*.md`）** 与 **全局 Hooks（`hooks.json`）**。
+- **全部无损停用**：Skill 移入 `.skills-disabled/`、Rule 移入 `.rules-disabled/`、插件写 `enabled: false`、MCP 写 `disabled: true`、Hook 写 `enabled: false`，绝不删除用户源文件与密钥。
+- **合并 / 镜像同步与差异检测**：默认「合并」模式保留目标独有资产，可选「镜像」模式完全对齐（带二次确认）；支持基于规范化内容哈希检测差异并一键覆盖更新。
+- **安全护栏提醒与总库备份**：当 Windows 已启用 `delete-guard` / `command-guard` 而某 WSL 实例未启用时，显示安静的顶部提示条（支持一键开启或忽略）；支持一键全部入库、刷新总库以及导出/导入含实体文件的 ZIP 备份包。
+
+### 4. 全局统一设置与新建实例继承
+- **统一系统偏好**：一键同步防止休眠（`keepComputerAwake`）、保留在托盘（`runInBackground`）、系统通知与事件提示音。
+- **仅主实例自动更新**：避免多个共享安装目录的实例重复下载更新缓存。
+- **新建实例一站式模板继承**：创建时可一次性勾选继承 `通用偏好 / 全局 Rules / Skills / 插件 / 独立 MCP / 全局 Hooks`（自动剥离远程控制与窗口运行态）。
+
+### 5. 只读跨环境会话中心
+- 离线快照读取各环境 `conversation_summaries.db`（自动过滤 `tempmediaStorage` 等非会话目录），不持有数据库文件锁，绝不改写原数据；支持搜索、筛选、预览对话与产物、复制 ID 及导出 Markdown。
 
 ## 目录结构
 
-- `docs/superpowers/specs/2026-12-25-agy-env-manager-tauri-design.md`：**Tauri v2 正式设计文档**（待审阅确认，且需本机安装 Rust 工具链与 MSVC C++ 构建工具后再启动脚手架）
-- `legacy-winforms/`：已修复已知问题并编译验证的过渡版 C# WinForms 管理器
-  - `AgyEnvManager.exe`：单文件可执行程序（可直接运行）
-  - `src/Program.cs`：源码（UTF-8 无 BOM、编辑冲突保护、外部 `HomeDir` 清理、动态 `Antigravity.exe` 路径与 WSL 退出码校验）
-  - `build.bat`：一键重新编译（传 `--nopause` 可跳过末尾暂停）
-- `probe.ps1`：只读环境探测脚本（已修复 `wsl.exe` 错误过滤与无 BOM `-OutFile` 输出）
-- `p0/`：P0 隔离对比验证包（仅使用 `D:\AGY-Profiles\_P0-Test`，不会动现有实例）
-  - `run-p0-home-only.cmd` / `run-p0-both.cmd` / `run-p0.ps1` / `cleanup-p0.cmd`
-- `PLAN.md`：早期调研记录与事实底稿
+```text
+agy-env-manager/
+├── .github/workflows/build-release.yml  # GitHub Actions Windows 自动打包与 Release 发布
+├── src/                                 # React + TypeScript + Vite 前端
+│   ├── api/                             # Tauri IPC 封装、浏览器预览 Mock 与 Vitest 测试
+│   ├── components/                      # 侧栏、分段控件、弹窗与护栏提示条
+│   ├── styles/                          # Fluent Mist 设计令牌与样式
+│   ├── types/                           # 前后端共享数据模型类型
+│   └── views/                           # 实例与环境 / 资产与配置 / 会话中心 / 设置与备份
+├── src-tauri/                           # Rust Tauri v2 后端
+│   ├── assets/distro-badges/            # CC0 Simple Icons 发行版角标 PNG 与归属说明
+│   └── src/
+│       ├── assets_library.rs            # 五大资产扫描、无损开关、合并/镜像同步、护栏体检
+│       ├── config_io.rs                 # UTF-8 无 BOM 原子读写与 ZIP 导入导出
+│       ├── conversations.rs             # 只读快照会话浏览器与 Markdown 导出
+│       ├── instance_prefs.rs            # 全局统一设置、主实例策略与模板继承
+│       ├── instances.rs                 # 进程发现、环境监听、启停与多开隔离注入
+│       ├── tray.rs                      # 系统托盘驻留与菜单
+│       ├── window_icons.rs              # 图标合成、Win32 任务栏分组与快捷方式管理
+│       └── wsl.rs                       # WSL 单飞缓存、租约自动恢复与安全路径转换
+├── docs/superpowers/                    # 设计文档与实施计划归档
+├── legacy-winforms/                     # 早期 C# WinForms 过渡原型归档
+└── PLAN.md                              # 早期调研事实底稿
+```
 
-## 快速使用
+## 开发与验证
 
-1. **审阅 Tauri v2 设计并准备环境**：查看 [设计文档](docs/superpowers/specs/2026-12-25-agy-env-manager-tauri-design.md)，安装 Rust（`rustup`）与 Visual Studio Build Tools（勾选「使用 C++ 的桌面开发」）。
-2. **过渡使用旧版管理器**：直接运行 `legacy-winforms\AgyEnvManager.exe`；若需重新编译，执行 `legacy-winforms\build.bat`。
-3. **只读探测本机环境**：运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\probe.ps1`。
-4. **P0 隔离对照测试**：按需双击 `p0\run-p0-home-only.cmd` 或 `p0\run-p0-both.cmd`，测完双击 `p0\cleanup-p0.cmd`。
+### 前端检查与测试
+```bash
+npm install
+npx tsc --noEmit
+npx vitest run
+npm run build
+```
+
+### Rust 后端检查与测试
+```bash
+cargo check --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+### Windows 发布打包
+项目通过 [build-release.yml](.github/workflows/build-release.yml) 在 GitHub Actions（`windows-latest`）自动编译打包：
+- 推送 `main` 会生成 `agy-env-manager-windows-x64` 构建产物（包含 NSIS 安装版 `*_x64-setup.exe` 与便携版 `agy-env-manager-portable-x64.exe`）。
+- 推送 `v*` 标签会自动创建 GitHub Release 并挂载上述文件。
+
+## 致谢与许可
+
+- Linux 发行版角标 PNG 光栅化自 [Simple Icons](https://github.com/simple-icons/simple-icons)（CC0 1.0 Universal Public Domain），详请参阅 `src-tauri/assets/distro-badges/ATTRIBUTION.txt`。

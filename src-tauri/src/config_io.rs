@@ -48,6 +48,8 @@ pub fn default_app_config() -> AppConfig {
         default_isolate_conversations: true,
         default_isolate_user_profile: true,
         global_instance_prefs: GlobalInstancePrefs::default(),
+        separate_taskbar_icons: true,
+        dismissed_guard_warnings: Vec::new(),
         instances: Vec::new(),
     }
 }
@@ -378,6 +380,7 @@ mod tests {
             isolate_conversations: true,
             home_dir: r"D:\AGY-Profiles\Main\Home".into(),
             wsl_home_dir: "".into(),
+            icon_mode: crate::models::IconMode::Auto,
             icon_path: "".into(),
             created_at: "".into(),
         }];

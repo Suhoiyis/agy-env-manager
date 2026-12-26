@@ -27,6 +27,7 @@ interface InstanceModalProps {
     profile: InstanceProfile,
     templateInstanceId?: string | null,
     syncOptions?: NewInstanceSyncOptions | null,
+    shortcutOptions?: { createDesktopShortcut?: boolean; createStartMenuShortcut?: boolean } | null,
   ) => Promise<void>;
 }
 
@@ -72,6 +73,8 @@ export function InstanceModal({
   const [syncMcpManual, setSyncMcpManual] = useState(true);
   const [syncHooksTouched, setSyncHooksTouched] = useState(false);
   const [syncHooksManual, setSyncHooksManual] = useState(true);
+  const [createDesktopShortcut, setCreateDesktopShortcut] = useState(false);
+  const [createStartMenuShortcut, setCreateStartMenuShortcut] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -134,6 +137,7 @@ export function InstanceModal({
           : false,
       homeDir: needsIsolatedDir && !isWsl ? homeDir.trim() : '',
       wslHomeDir: needsIsolatedDir && isWsl ? wslHomeDir.trim() : '',
+      iconMode: existing?.iconMode ?? 'auto',
       iconPath: existing?.iconPath ?? '',
       createdAt: existing?.createdAt ?? '',
     };
@@ -152,7 +156,12 @@ export function InstanceModal({
             syncHooks: effectiveSyncHooks,
           }
         : null;
-      await onSave(next, chosenTemplate, syncOptions);
+      await onSave(
+        next,
+        chosenTemplate,
+        syncOptions,
+        !isEdit ? { createDesktopShortcut, createStartMenuShortcut } : null,
+      );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -429,6 +438,27 @@ export function InstanceModal({
               </div>
             )}
           </div>
+
+          {!isEdit && (
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', paddingTop: 2 }}>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={createDesktopShortcut}
+                  onChange={(e) => setCreateDesktopShortcut(e.target.checked)}
+                />
+                <span>创建桌面快捷方式（带环境角标图标）</span>
+              </label>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={createStartMenuShortcut}
+                  onChange={(e) => setCreateStartMenuShortcut(e.target.checked)}
+                />
+                <span>添加到开始菜单</span>
+              </label>
+            </div>
+          )}
 
           {error && (
             <div className="notice-bar warn">

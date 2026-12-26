@@ -5,6 +5,7 @@ mod instance_prefs;
 mod instances;
 mod models;
 mod tray;
+mod window_icons;
 mod wsl;
 
 use std::collections::HashMap;
@@ -30,7 +31,7 @@ use crate::models::{
     BootstrapState, BundleResult, ConversationDetail, ConversationSummary, EnvPolicy,
     GlobalInstancePrefs, GlobalPrefsState, GlobalPrefsSyncResult, InstancePrefsStatus,
     InstanceProfile, InstancesSnapshot, LibraryManifest, NewInstanceSyncOptions,
-    RemoteControlSettings, RunningInstance, SyncInstancePrefsResult, SyncMode,
+    RemoteControlSettings, RunningInstance, ShortcutStatus, SyncInstancePrefsResult, SyncMode,
     SyncTargetAssetsRequest, ToggleAssetRequest, UpdateRemoteControlRequest,
 };
 use crate::wsl::normalize_win_path;
@@ -129,12 +130,15 @@ async fn save_instance(
     mut profile: InstanceProfile,
     template_instance_id: Option<String>,
     sync_options: Option<NewInstanceSyncOptions>,
+    create_desktop_shortcut: Option<bool>,
+    create_start_menu_shortcut: Option<bool>,
 ) -> Result<InstancesSnapshot, String> {
     let cfg_arc = Arc::clone(&state.config);
     let manifest_arc = Arc::clone(&state.manifest);
     let running_arc = Arc::clone(&state.running_by_ud);
     let snapshot = run_blocking(move || {
-        let created_for_init = {
+        let saved_id = profile.id.clone();
+        let (created_for_init, updated_for_icon) = {
             let mut cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
             let sys_home = assets_library::default_windows_home();
             let is_existing =
@@ -150,11 +154,12 @@ async fn save_instance(
                 &sys_home,
             )?;
 
-            let created = if is_existing {
+            let (created, updated) = if is_existing {
+                let cloned = profile.clone();
                 if let Some(slot) = cfg.instances.iter_mut().find(|i| i.id == profile.id) {
                     *slot = profile;
                 }
-                None
+                (None, Some(cloned))
             } else {
                 profile.id = Uuid::new_v4().simple().to_string()[..8].to_string();
                 if profile.created_at.is_empty() {
@@ -162,15 +167,15 @@ async fn save_instance(
                 }
                 let cloned = profile.clone();
                 cfg.instances.push(profile);
-                Some(cloned)
+                (Some(cloned), None)
             };
 
             save_app_config(&cfg)?;
-            created.map(|p| (cfg.clone(), p))
+            (created.map(|p| (cfg.clone(), p)), updated.map(|p| (cfg.clone(), p)))
         };
 
+        let running_snapshot = running_arc.lock().map_err(|e| e.to_string())?.clone();
         if let Some((cfg_snapshot, new_profile)) = created_for_init {
-            let running_snapshot = running_arc.lock().map_err(|e| e.to_string())?.clone();
             let opts = sync_options.unwrap_or(NewInstanceSyncOptions {
                 sync_user_settings: true,
                 sync_skills: false,
@@ -226,9 +231,38 @@ async fn save_instance(
                     }
                 }
             }
+
+            let live_distro = assets_library::resolve_instance_effective_distro(&new_profile, None);
+            if create_desktop_shortcut.unwrap_or(false) {
+                let _ = window_icons::create_instance_shortcut(
+                    &cfg_snapshot,
+                    &new_profile,
+                    &live_distro,
+                    "desktop",
+                );
+            }
+            if create_start_menu_shortcut.unwrap_or(false) {
+                let _ = window_icons::create_instance_shortcut(
+                    &cfg_snapshot,
+                    &new_profile,
+                    &live_distro,
+                    "start-menu",
+                );
+            }
+        } else if let Some((cfg_snapshot, upd_profile)) = updated_for_icon {
+            let ud_key = normalize_win_path(&upd_profile.user_data_dir);
+            let live_opt = running_snapshot.get(&ud_key).map(|s| s.as_str());
+            let live_distro = assets_library::resolve_instance_effective_distro(&upd_profile, live_opt);
+            window_icons::refresh_existing_shortcuts(&cfg_snapshot, &upd_profile, &live_distro);
         }
 
-        refresh_snapshot_with_config(&cfg_arc, &running_arc)
+        let snap = refresh_snapshot_with_config(&cfg_arc, &running_arc)?;
+        if !saved_id.is_empty() {
+            if let Ok(cfg_guard) = cfg_arc.lock() {
+                window_icons::sync_running_window_icons(&cfg_guard, &snap);
+            }
+        }
+        Ok(snap)
     })
     .await?;
     tray::refresh_tray_menu(&app);
@@ -327,6 +361,7 @@ async fn adopt_instance(
                 isolate_conversations: cfg.default_isolate_conversations,
                 home_dir: String::new(),
                 wsl_home_dir: String::new(),
+                icon_mode: crate::models::IconMode::Auto,
                 icon_path: String::new(),
                 created_at: Local::now().to_rfc3339(),
             };
@@ -361,6 +396,29 @@ async fn launch_instance(
             (cfg.clone(), profile)
         };
         launch_profile(&cfg_snapshot, &profile)?;
+        let bg_cfg = cfg_snapshot.clone();
+        let bg_profile = profile.clone();
+        std::thread::spawn(move || {
+            for delay_ms in [1800u64, 3000u64] {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                let live_distro = assets_library::resolve_instance_effective_distro(&bg_profile, None);
+                if let Ok(ico_path) =
+                    window_icons::compose_instance_ico(&bg_cfg, &bg_profile, &live_distro)
+                {
+                    let ud_key = normalize_win_path(&bg_profile.user_data_dir);
+                    for ri in instances::discover_running_instances() {
+                        if normalize_win_path(&ri.user_data_dir) == ud_key {
+                            window_icons::apply_window_identity_for_pid(
+                                ri.pid,
+                                &bg_profile.id,
+                                &ico_path,
+                                bg_cfg.separate_taskbar_icons,
+                            );
+                        }
+                    }
+                }
+            }
+        });
         refresh_snapshot_with_config(&cfg_arc, &running_arc)
     })
     .await
@@ -739,8 +797,104 @@ fn update_settings(
     if let Some(v) = patch.default_isolate_user_profile {
         cfg.default_isolate_user_profile = v;
     }
+    if let Some(v) = patch.separate_taskbar_icons {
+        cfg.separate_taskbar_icons = v;
+    }
     save_app_config(&cfg)?;
     Ok(cfg.clone())
+}
+
+#[tauri::command]
+async fn get_instance_shortcuts(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<ShortcutStatus, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    run_blocking(move || {
+        let cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
+        let profile = cfg
+            .instances
+            .iter()
+            .find(|i| i.id == instance_id)
+            .ok_or_else(|| format!("未找到实例：{instance_id}"))?;
+        Ok(window_icons::get_instance_shortcuts(profile))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn create_instance_shortcut(
+    state: State<'_, AppState>,
+    instance_id: String,
+    target: String,
+) -> Result<ShortcutStatus, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    let running_arc = Arc::clone(&state.running_by_ud);
+    run_blocking(move || {
+        let (cfg_clone, profile) = {
+            let cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
+            let p = cfg
+                .instances
+                .iter()
+                .find(|i| i.id == instance_id)
+                .cloned()
+                .ok_or_else(|| format!("未找到实例：{instance_id}"))?;
+            (cfg.clone(), p)
+        };
+        let running = running_arc.lock().map_err(|e| e.to_string())?.clone();
+        let ud_key = normalize_win_path(&profile.user_data_dir);
+        let live_opt = running.get(&ud_key).map(|s| s.as_str());
+        let live_distro = assets_library::resolve_instance_effective_distro(&profile, live_opt);
+        window_icons::create_instance_shortcut(&cfg_clone, &profile, &live_distro, &target)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn remove_instance_shortcut(
+    state: State<'_, AppState>,
+    instance_id: String,
+    target: String,
+) -> Result<ShortcutStatus, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    run_blocking(move || {
+        let cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
+        let profile = cfg
+            .instances
+            .iter()
+            .find(|i| i.id == instance_id)
+            .ok_or_else(|| format!("未找到实例：{instance_id}"))?;
+        window_icons::remove_instance_shortcut(profile, &target)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn dismiss_guard_warning(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<AssetsMatrix, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    let manifest_arc = Arc::clone(&state.manifest);
+    let running_arc = Arc::clone(&state.running_by_ud);
+    run_blocking(move || {
+        let cfg_clone = {
+            let mut cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
+            if !cfg.dismissed_guard_warnings.iter().any(|id| id == &instance_id) {
+                cfg.dismissed_guard_warnings.push(instance_id);
+                save_app_config(&cfg)?;
+            }
+            cfg.clone()
+        };
+        let manifest_clone = manifest_arc.lock().map_err(|e| e.to_string())?.clone();
+        let running_clone = running_arc.lock().map_err(|e| e.to_string())?.clone();
+        Ok(assets_library::build_assets_matrix(
+            &cfg_clone,
+            &manifest_clone,
+            &running_clone,
+        ))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -845,8 +999,57 @@ fn exit_manager(app: AppHandle, state: State<'_, AppState>) {
     app.exit(0);
 }
 
+fn parse_launch_instance_arg() -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--launch-instance" {
+            return args.next().filter(|s| !s.trim().is_empty());
+        }
+        if let Some(rest) = arg.strip_prefix("--launch-instance=") {
+            if !rest.trim().is_empty() {
+                return Some(rest.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if let Some(instance_id) = parse_launch_instance_arg() {
+        let cfg = load_app_config();
+        if let Some(profile) = cfg.instances.iter().find(|i| i.id == instance_id).cloned() {
+            if launch_profile(&cfg, &profile).is_ok() {
+                let live_distro = assets_library::resolve_instance_effective_distro(&profile, None);
+                if let Ok(ico_path) =
+                    window_icons::compose_instance_ico(&cfg, &profile, &live_distro)
+                {
+                    let ud_key = normalize_win_path(&profile.user_data_dir);
+                    for _ in 0..12 {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        let mut applied = false;
+                        for ri in instances::discover_running_instances() {
+                            if normalize_win_path(&ri.user_data_dir) == ud_key {
+                                window_icons::apply_window_identity_for_pid(
+                                    ri.pid,
+                                    &profile.id,
+                                    &ico_path,
+                                    cfg.separate_taskbar_icons,
+                                );
+                                applied = true;
+                            }
+                        }
+                        if applied {
+                            std::thread::sleep(std::time::Duration::from_millis(1200));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
+
     let initial_cfg = load_app_config();
     let initial_manifest = load_library_manifest(&initial_cfg.library_root);
     let shared_cfg = Arc::new(Mutex::new(initial_cfg));
@@ -906,6 +1109,10 @@ pub fn run() {
             update_settings,
             export_config_bundle,
             import_config_bundle,
+            get_instance_shortcuts,
+            create_instance_shortcut,
+            remove_instance_shortcut,
+            dismiss_guard_warning,
             exit_manager,
         ])
         .run(tauri::generate_context!())

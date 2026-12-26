@@ -12,6 +12,9 @@ import {
 } from 'lucide-react';
 import type {
   EnvPolicy,
+  GuardHealthItem,
+  GuardHealthReport,
+  IconMode,
   InstancePrefsStatus,
   InstanceProfile,
   InstancesSnapshot,
@@ -19,15 +22,22 @@ import type {
   NewInstanceSyncOptions,
   RemoteControlSettings,
   RunningInstance,
+  ShortcutStatus,
 } from '../types/models';
 import {
+  createInstanceShortcut,
   getInstancePrefsStatus,
   getInstanceRemoteControl,
+  getInstanceShortcuts,
+  openPathInExplorer,
   pickDirectory,
+  pickIconFile,
+  removeInstanceShortcut,
   syncInstancePrefs,
   updateInstanceRemoteControl,
 } from '../api/bridge';
 import { EnvBadge } from '../components/EnvBadge';
+import { GuardHealthBanner } from '../components/GuardHealthBanner';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { InstanceModal, type DefaultIsolationPrefs } from '../components/InstanceModal';
 import { DeleteInstanceModal } from '../components/DeleteInstanceModal';
@@ -37,10 +47,14 @@ interface InstancesViewProps {
   profilesRoot: string;
   defaultIsolation: DefaultIsolationPrefs;
   resolvedPrimaryId: string;
+  guardHealth?: GuardHealthReport;
+  onEnableGuards: (item: GuardHealthItem) => Promise<void>;
+  onDismissGuardWarning: (instanceId: string) => Promise<void>;
   onSaveProfile: (
     profile: InstanceProfile,
     templateInstanceId?: string | null,
     syncOptions?: NewInstanceSyncOptions | null,
+    shortcutOptions?: { createDesktopShortcut?: boolean; createStartMenuShortcut?: boolean } | null,
   ) => Promise<void>;
   onNotify?: (message: string, kind?: 'info' | 'warn' | 'error') => void;
   onRemoteControlSaved?: (message: string) => void;
@@ -84,6 +98,10 @@ function InlineInstanceEditor({
   const [homeDir, setHomeDir] = useState(profile.homeDir || `${profile.userDataDir}\\Home`);
   const [wslHomeDir, setWslHomeDir] = useState(profile.wslHomeDir || '');
   const [isolateUserProfile, setIsolateUserProfile] = useState(profile.isolateUserProfile);
+  const [iconMode, setIconMode] = useState<IconMode>(profile.iconMode ?? 'auto');
+  const [iconPath, setIconPath] = useState(profile.iconPath ?? '');
+  const [shortcutStatus, setShortcutStatus] = useState<ShortcutStatus | null>(null);
+  const [shortcutBusy, setShortcutBusy] = useState(false);
   const [rcMeta, setRcMeta] = useState<RemoteControlSettings | null>(null);
   const [rcEnabled, setRcEnabled] = useState(false);
   const [rcHostname, setRcHostname] = useState('');
@@ -123,7 +141,49 @@ function InlineInstanceEditor({
     setHomeDir(profile.homeDir || `${profile.userDataDir}\\Home`);
     setWslHomeDir(profile.wslHomeDir || '');
     setIsolateUserProfile(profile.isolateUserProfile);
+    setIconMode(profile.iconMode ?? 'auto');
+    setIconPath(profile.iconPath ?? '');
   }, [profile]);
+
+  useEffect(() => {
+    let active = true;
+    getInstanceShortcuts(profile.id)
+      .then((res) => {
+        if (active) setShortcutStatus(res);
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+    };
+  }, [profile.id]);
+
+  async function toggleShortcut(target: 'desktop' | 'start-menu') {
+    if (!shortcutStatus) return;
+    const exists = target === 'desktop' ? shortcutStatus.desktopExists : shortcutStatus.startMenuExists;
+    setShortcutBusy(true);
+    try {
+      const next = exists
+        ? await removeInstanceShortcut(profile.id, target)
+        : await createInstanceShortcut(profile.id, target);
+      setShortcutStatus(next);
+      onNotify?.(
+        exists
+          ? target === 'desktop'
+            ? '已移除桌面快捷方式'
+            : '已移除开始菜单快捷方式'
+          : target === 'desktop'
+            ? '已创建桌面快捷方式（含环境角标图标）'
+            : '已添加到开始菜单',
+        'info',
+      );
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setShortcutBusy(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -213,6 +273,8 @@ function InlineInstanceEditor({
           isolateHome && !isWsl && isolateConfig && isolateConversations
             ? isolateUserProfile
             : false,
+        iconMode,
+        iconPath: iconMode === 'auto' ? '' : iconPath.trim(),
       });
       if (rcDirty) {
         const updatedRc = await updateInstanceRemoteControl({
@@ -289,7 +351,7 @@ function InlineInstanceEditor({
 
         <span className="exp-label">多开隔离</span>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <label className="check-row">
+          <label className="check-row exp-check-top">
             <input
               type="checkbox"
               checked={isolateHome}
@@ -471,6 +533,85 @@ function InlineInstanceEditor({
           )}
           {rcError && <span className="warn-line">{rcError}</span>}
         </div>
+
+        <span className="exp-label">窗口图标</span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div>
+            <SegmentedControl<IconMode>
+              variant="compact"
+              value={iconMode}
+              onChange={setIconMode}
+              ariaLabel="窗口图标模式"
+              options={[
+                { value: 'auto', label: '自动环境角标' },
+                { value: 'custom-badge', label: '自定义角标' },
+                { value: 'custom-full', label: '替换整图' },
+              ]}
+            />
+          </div>
+          {iconMode !== 'auto' && (
+            <div className="inline-path">
+              <input
+                className="field-input mono"
+                value={iconPath}
+                onChange={(e) => setIconPath(e.target.value)}
+                placeholder="选择本地 .png 或 .ico 图片"
+              />
+              <button
+                type="button"
+                className="browse-btn"
+                title="选择图标图片"
+                onClick={async () => {
+                  const p = await pickIconFile(iconPath);
+                  if (p) setIconPath(p);
+                }}
+              >
+                <FolderOpen size={14} />
+              </button>
+            </div>
+          )}
+          <span className="hint-line">
+            自动识别 Windows / Arch / Ubuntu / Fedora / Kali / openSUSE / Alpine 等发行版 Logo，贴在 Antigravity 原图标右下角。
+          </span>
+        </div>
+
+        <span className="exp-label">快捷方式</span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div className="inline-sync-bar">
+            <button
+              type="button"
+              className={`pill-btn sm ${shortcutStatus?.desktopExists ? 'ring' : ''}`}
+              disabled={shortcutBusy || !shortcutStatus}
+              onClick={() => void toggleShortcut('desktop')}
+            >
+              {shortcutStatus?.desktopExists ? '移除桌面快捷方式' : '创建桌面快捷方式'}
+            </button>
+            <button
+              type="button"
+              className={`pill-btn sm ${shortcutStatus?.startMenuExists ? 'ring' : ''}`}
+              disabled={shortcutBusy || !shortcutStatus}
+              onClick={() => void toggleShortcut('start-menu')}
+            >
+              {shortcutStatus?.startMenuExists ? '移除开始菜单' : '添加到开始菜单'}
+            </button>
+            {shortcutStatus?.startMenuExists && (
+              <button
+                type="button"
+                className="icon-btn"
+                title="打开开始菜单快捷方式目录"
+                onClick={() => {
+                  const dir = shortcutStatus.startMenuPath.replace(/[\\/][^\\/]+$/, '');
+                  void openPathInExplorer(dir);
+                }}
+              >
+                <FolderOpen size={14} />
+              </button>
+            )}
+          </div>
+          <span className="hint-line">
+            添加到开始菜单后，按 Win 键搜索实例名并右键即可固定到「开始」屏幕或任务栏。
+          </span>
+        </div>
       </div>
 
       <div className="exp-foot">
@@ -490,6 +631,9 @@ export function InstancesView({
   profilesRoot,
   defaultIsolation,
   resolvedPrimaryId,
+  guardHealth,
+  onEnableGuards,
+  onDismissGuardWarning,
   onSaveProfile,
   onNotify,
   onRemoteControlSaved,
@@ -563,6 +707,12 @@ export function InstancesView({
           <span>WSL 枚举异常：{snapshot.wslError}</span>
         </div>
       )}
+
+      <GuardHealthBanner
+        report={guardHealth}
+        onEnableGuards={onEnableGuards}
+        onDismiss={onDismissGuardWarning}
+      />
 
       {snapshot.unmanaged.length > 0 && (
         <>

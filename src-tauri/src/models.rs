@@ -122,6 +122,46 @@ impl Default for MountMode {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum IconMode {
+    Auto,
+    CustomBadge,
+    CustomFull,
+}
+
+impl Default for IconMode {
+    fn default() -> Self {
+        Self::Auto
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutStatus {
+    pub desktop_exists: bool,
+    pub start_menu_exists: bool,
+    pub desktop_path: String,
+    pub start_menu_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardHealthItem {
+    pub instance_id: String,
+    pub instance_name: String,
+    pub distro: String,
+    pub env_key: String,
+    pub missing_guards: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardHealthReport {
+    pub windows_enabled_guards: Vec<String>,
+    pub items: Vec<GuardHealthItem>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceProfile {
@@ -140,6 +180,8 @@ pub struct InstanceProfile {
     pub home_dir: String,
     #[serde(default)]
     pub wsl_home_dir: String,
+    #[serde(default)]
+    pub icon_mode: IconMode,
     pub icon_path: String,
     pub created_at: String,
 }
@@ -231,6 +273,10 @@ pub struct AppConfig {
     pub default_isolate_user_profile: bool,
     #[serde(default)]
     pub global_instance_prefs: GlobalInstancePrefs,
+    #[serde(default = "default_true")]
+    pub separate_taskbar_icons: bool,
+    #[serde(default)]
+    pub dismissed_guard_warnings: Vec<String>,
     pub instances: Vec<InstanceProfile>,
 }
 
@@ -245,6 +291,7 @@ pub struct AppSettingsPatch {
     pub default_isolate_config: Option<bool>,
     pub default_isolate_conversations: Option<bool>,
     pub default_isolate_user_profile: Option<bool>,
+    pub separate_taskbar_icons: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -361,6 +408,8 @@ pub struct AssetsMatrix {
     pub rows: Vec<AssetMatrixRow>,
     #[serde(default)]
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard_health: Option<GuardHealthReport>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -221,7 +221,7 @@ fn read_summaries_from_sqlite(env: &EnvTarget, agy_dir: &Path) -> Vec<Conversati
 
         let mut out = Vec::new();
         for (id, title, summary, updated_at, step_count) in rows.flatten() {
-            if id.trim().is_empty() {
+            if id.trim().is_empty() || id.eq_ignore_ascii_case("tempmediaStorage") {
                 continue;
             }
             let brain_dir = agy_dir.join("brain").join(&id);
@@ -334,6 +334,23 @@ fn find_single_summary_in_sqlite(
     None
 }
 
+fn is_valid_brain_dir(id: &str, dir: &Path) -> bool {
+    if id.is_empty()
+        || id.starts_with('.')
+        || id.eq_ignore_ascii_case("tempmediaStorage")
+    {
+        return false;
+    }
+    let transcript = dir
+        .join(".system_generated")
+        .join("logs")
+        .join("transcript.jsonl");
+    if transcript.exists() {
+        return true;
+    }
+    count_artifacts(dir) > 0
+}
+
 fn scan_brain_fallback(env: &EnvTarget, agy_dir: &Path, existing_ids: &HashSet<String>) -> Vec<ConversationSummary> {
     let brain_root = agy_dir.join("brain");
     let entries = match fs::read_dir(&brain_root) {
@@ -348,7 +365,7 @@ fn scan_brain_fallback(env: &EnvTarget, agy_dir: &Path, existing_ids: &HashSet<S
             continue;
         }
         let id = entry.file_name().to_string_lossy().to_string();
-        if existing_ids.contains(&id) {
+        if existing_ids.contains(&id) || !is_valid_brain_dir(&id, &dir) {
             continue;
         }
         let transcript = dir
@@ -806,5 +823,39 @@ mod tests {
 
         let _ = fs::remove_dir_all(&tmp);
         let _ = fs::remove_dir_all(snapshot_dir_for_env(&env.key));
+    }
+
+    #[test]
+    fn filters_temp_media_and_empty_dirs_in_brain_fallback() {
+        let tmp = std::env::temp_dir().join(format!("agy-brain-filter-{}", uuid::Uuid::new_v4()));
+        let brain = tmp.join("brain");
+        fs::create_dir_all(brain.join("tempmediaStorage")).unwrap();
+        fs::create_dir_all(brain.join("empty-dir")).unwrap();
+        let valid_dir = brain.join("abc12345-6789");
+        fs::create_dir_all(valid_dir.join(".system_generated").join("logs")).unwrap();
+        fs::write(
+            valid_dir.join(".system_generated").join("logs").join("transcript.jsonl"),
+            "{\"type\":\"USER_INPUT\",\"content\":\"hi\"}\n",
+        )
+        .unwrap();
+
+        let env = EnvTarget {
+            key: "win-test".into(),
+            label: "Windows".into(),
+            kind: "windows".into(),
+            target_type: "environment".into(),
+            instance_id: None,
+            distro: String::new(),
+            home_dir: String::new(),
+            isolated: false,
+            running: false,
+            config_dir_key: "win".into(),
+            shared_with: Vec::new(),
+            config_path: String::new(),
+        };
+        let found = scan_brain_fallback(&env, &tmp, &HashSet::new());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, "abc12345-6789");
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

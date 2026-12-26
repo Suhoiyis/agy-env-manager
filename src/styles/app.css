@@ -1924,6 +1924,19 @@ body.side-drag * {
   color: var(--faint);
 }
 
+.exp-check-top {
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.notice-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .view,
   .sidebar,

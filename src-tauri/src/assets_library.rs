@@ -8,10 +8,10 @@ use crate::config_io::{copy_dir_recursive, save_library_manifest, write_json_ato
 use crate::instances::{resolve_windows_isolation_home, resolve_wsl_isolation_root};
 use crate::models::{
     AppConfig, AssetCellState, AssetKind, AssetMatrixRow, AssetOrigin, AssetsMatrix,
-    BatchToggleAssetsRequest, EnvBinding, EnvPolicy, EnvTarget, HookMetadata, InstanceProfile,
-    LibraryItem, LibraryManifest, McpMetadata, MountMode, PluginBundleMeta, RemoteControlSettings,
-    RuleMetadata, SyncMode, SyncTargetAssetsRequest, ToggleAssetRequest,
-    UpdateRemoteControlRequest,
+    BatchToggleAssetsRequest, EnvBinding, EnvPolicy, EnvTarget, GuardHealthItem, GuardHealthReport,
+    HookMetadata, InstanceProfile, LibraryItem, LibraryManifest, McpMetadata, MountMode,
+    PluginBundleMeta, RemoteControlSettings, RuleMetadata, SyncMode, SyncTargetAssetsRequest,
+    ToggleAssetRequest, UpdateRemoteControlRequest,
 };
 use crate::wsl::{
     acquire_wsl_lease, list_wsl_distros, normalize_linux_path, normalize_win_path,
@@ -2102,10 +2102,86 @@ pub fn build_assets_matrix(
         }
     }
 
-    AssetsMatrix {
+    let mut matrix = AssetsMatrix {
         environments,
         rows: rows_map.into_values().collect(),
         warnings: Vec::new(),
+        guard_health: None,
+    };
+    matrix.guard_health = Some(compute_guard_health(config, &matrix));
+    matrix
+}
+
+const GUARD_PLUGINS: &[&str] = &[
+    "agy-powertools-mods-delete-guard",
+    "agy-powertools-mods-command-guard",
+];
+
+pub fn compute_guard_health(config: &AppConfig, matrix: &AssetsMatrix) -> GuardHealthReport {
+    let win_targets: Vec<&EnvTarget> = matrix
+        .environments
+        .iter()
+        .filter(|e| e.kind == "windows")
+        .collect();
+    let mut windows_enabled_guards = Vec::new();
+    for &guard_name in GUARD_PLUGINS {
+        let id = format!("plugin:{guard_name}");
+        if let Some(row) = matrix.rows.iter().find(|r| r.id == id) {
+            let enabled_on_win = win_targets
+                .iter()
+                .any(|e| row.cells.get(&e.key).map(|c| c.enabled).unwrap_or(false));
+            if enabled_on_win {
+                windows_enabled_guards.push(guard_name.to_string());
+            }
+        }
+    }
+
+    if windows_enabled_guards.is_empty() {
+        return GuardHealthReport {
+            windows_enabled_guards,
+            items: Vec::new(),
+        };
+    }
+
+    let mut items = Vec::new();
+    for env in &matrix.environments {
+        if env.target_type != "instance" || env.kind != "wsl" {
+            continue;
+        }
+        let Some(ref inst_id) = env.instance_id else {
+            continue;
+        };
+        if config.dismissed_guard_warnings.iter().any(|id| id == inst_id) {
+            continue;
+        }
+        let mut missing_guards = Vec::new();
+        for guard_name in &windows_enabled_guards {
+            let id = format!("plugin:{guard_name}");
+            let enabled = matrix
+                .rows
+                .iter()
+                .find(|r| r.id == id)
+                .and_then(|r| r.cells.get(&env.key))
+                .map(|c| c.enabled)
+                .unwrap_or(false);
+            if !enabled {
+                missing_guards.push(guard_name.clone());
+            }
+        }
+        if !missing_guards.is_empty() {
+            items.push(GuardHealthItem {
+                instance_id: inst_id.clone(),
+                instance_name: env.label.clone(),
+                distro: env.distro.clone(),
+                env_key: env.key.clone(),
+                missing_guards,
+            });
+        }
+    }
+
+    GuardHealthReport {
+        windows_enabled_guards,
+        items,
     }
 }
 
@@ -3266,6 +3342,7 @@ mod tests {
             isolate_conversations: true,
             home_dir: home.to_string_lossy().to_string(),
             wsl_home_dir: String::new(),
+            icon_mode: crate::models::IconMode::Auto,
             icon_path: String::new(),
             created_at: String::new(),
         };
@@ -3281,6 +3358,8 @@ mod tests {
             default_isolate_conversations: true,
             default_isolate_user_profile: true,
             global_instance_prefs: crate::models::GlobalInstancePrefs::default(),
+            separate_taskbar_icons: true,
+            dismissed_guard_warnings: Vec::new(),
             instances: vec![
                 make_inst("src1", "Src", &src_home),
                 make_inst("dst1", "Dst", &dst_home),
@@ -3344,5 +3423,87 @@ mod tests {
             true
         );
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn computes_guard_health_and_honors_dismissed_instances() {
+        let make_env = |key: &str, label: &str, kind: &str, target_type: &str, inst_id: Option<&str>, distro: &str| EnvTarget {
+            key: key.into(),
+            label: label.into(),
+            kind: kind.into(),
+            target_type: target_type.into(),
+            instance_id: inst_id.map(|s| s.to_string()),
+            distro: distro.into(),
+            home_dir: String::new(),
+            isolated: false,
+            running: false,
+            config_dir_key: key.into(),
+            shared_with: Vec::new(),
+            config_path: String::new(),
+        };
+        let cell = |enabled: bool| AssetCellState {
+            enabled,
+            present: enabled,
+            disabled_staged: false,
+            mount_mode: MountMode::Copy,
+            is_symlink: false,
+            symlink_target: String::new(),
+            managed_by_external: false,
+            blocked_reason: None,
+            content_hash: String::new(),
+        };
+        let mut del_cells = HashMap::new();
+        del_cells.insert("inst:win1".to_string(), cell(true));
+        del_cells.insert("inst:arch1".to_string(), cell(false));
+        del_cells.insert("inst:ub1".to_string(), cell(true));
+
+        let matrix = AssetsMatrix {
+            environments: vec![
+                make_env("inst:win1", "Win", "windows", "instance", Some("win1"), ""),
+                make_env("inst:arch1", "arch", "wsl", "instance", Some("arch1"), "archlinux"),
+                make_env("inst:ub1", "ubuntu", "wsl", "instance", Some("ub1"), "Ubuntu"),
+            ],
+            rows: vec![AssetMatrixRow {
+                id: "plugin:agy-powertools-mods-delete-guard".into(),
+                kind: AssetKind::Plugin,
+                name: "agy-powertools-mods-delete-guard".into(),
+                origin: AssetOrigin::External,
+                version: "1.0.5".into(),
+                source_path: String::new(),
+                windows_only: false,
+                mcp_meta: None,
+                rule_meta: None,
+                hook_meta: None,
+                plugin_meta: None,
+                cells: del_cells,
+            }],
+            warnings: Vec::new(),
+            guard_health: None,
+        };
+
+        let mut cfg = AppConfig {
+            schema_version: 1,
+            antigravity_exe: String::new(),
+            profiles_root: String::new(),
+            library_root: String::new(),
+            default_wsl_mount_mode: MountMode::Symlink,
+            poll_interval_seconds: 3,
+            default_isolate_config: true,
+            default_isolate_conversations: true,
+            default_isolate_user_profile: true,
+            global_instance_prefs: crate::models::GlobalInstancePrefs::default(),
+            separate_taskbar_icons: true,
+            dismissed_guard_warnings: Vec::new(),
+            instances: Vec::new(),
+        };
+
+        let report = compute_guard_health(&cfg, &matrix);
+        assert_eq!(report.windows_enabled_guards, vec!["agy-powertools-mods-delete-guard"]);
+        assert_eq!(report.items.len(), 1);
+        assert_eq!(report.items[0].instance_id, "arch1");
+
+        cfg.dismissed_guard_warnings.push("arch1".into());
+        let dismissed = compute_guard_health(&cfg, &matrix);
+        assert!(dismissed.items.is_empty());
     }
 }

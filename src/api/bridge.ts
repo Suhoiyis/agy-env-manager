@@ -23,6 +23,7 @@ import type {
   NewInstanceSyncOptions,
   RemoteControlSettings,
   RunningInstance,
+  ShortcutStatus,
   SyncInstancePrefsResult,
   SyncTargetAssetsRequest,
   ToggleAssetRequest,
@@ -239,12 +240,15 @@ export async function saveInstance(
   profile: InstanceProfile,
   templateInstanceId?: string | null,
   syncOptions?: NewInstanceSyncOptions | null,
+  shortcutOptions?: { createDesktopShortcut?: boolean; createStartMenuShortcut?: boolean } | null,
 ): Promise<InstancesSnapshot> {
   if (isTauriRuntime()) {
     return invoke<InstancesSnapshot>('save_instance', {
       profile,
       templateInstanceId: templateInstanceId ?? null,
       syncOptions: syncOptions ?? null,
+      createDesktopShortcut: Boolean(shortcutOptions?.createDesktopShortcut),
+      createStartMenuShortcut: Boolean(shortcutOptions?.createStartMenuShortcut),
     });
   }
   const existingIndex = mockStore.config.instances.findIndex((i) => i.id === profile.id);
@@ -317,7 +321,7 @@ export async function saveInstance(
     if (opts.syncRules) kinds.push('rule');
     if (opts.syncMcp) kinds.push('mcp');
     if (opts.syncHooks) kinds.push('hook');
-    if (tplId && tplId !== '__none__' && kinds.length > 0) {
+      if (tplId && tplId !== '__none__' && kinds.length > 0) {
       const srcEnvKey = `inst:${tplId}`;
       for (const row of mockStore.matrixRows) {
         if (!kinds.includes(row.kind)) continue;
@@ -325,6 +329,12 @@ export async function saveInstance(
         if (!srcCell?.enabled) continue;
         applyMockToggle(row.id, envTargetKey, true, srcCell.mountMode, true, srcEnvKey);
       }
+    }
+    if (shortcutOptions?.createDesktopShortcut || shortcutOptions?.createStartMenuShortcut) {
+      mockStore.shortcutsByInstanceId[next.id] = {
+        desktopExists: Boolean(shortcutOptions?.createDesktopShortcut),
+        startMenuExists: Boolean(shortcutOptions?.createStartMenuShortcut),
+      };
     }
   }
   return buildMockInstancesSnapshot();
@@ -894,6 +904,82 @@ export async function pickExecutable(defaultPath?: string): Promise<string | nul
   }
   const entered = window.prompt('请输入 Antigravity.exe 路径（浏览器预览模式）：', defaultPath ?? '');
   return entered?.trim() ? entered.trim() : null;
+}
+
+export async function pickIconFile(defaultPath?: string): Promise<string | null> {
+  if (isTauriRuntime()) {
+    const selected = await open({
+      multiple: false,
+      defaultPath,
+      filters: [{ name: '图标图片', extensions: ['png', 'ico'] }],
+    });
+    return typeof selected === 'string' ? selected : null;
+  }
+  const entered = window.prompt('请输入自定义图标路径 (.png / .ico)：', defaultPath ?? '');
+  return entered?.trim() ? entered.trim() : null;
+}
+
+export async function getInstanceShortcuts(instanceId: string): Promise<ShortcutStatus> {
+  if (isTauriRuntime()) {
+    return invoke<ShortcutStatus>('get_instance_shortcuts', { instanceId });
+  }
+  const rec = mockStore.shortcutsByInstanceId[instanceId] ?? {
+    desktopExists: false,
+    startMenuExists: false,
+  };
+  return {
+    desktopExists: rec.desktopExists,
+    startMenuExists: rec.startMenuExists,
+    desktopPath: `C:\\Users\\32188\\Desktop\\${instanceId}.lnk`,
+    startMenuPath: `C:\\Users\\32188\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Antigravity 实例\\${instanceId}.lnk`,
+  };
+}
+
+export async function createInstanceShortcut(
+  instanceId: string,
+  target: 'desktop' | 'start-menu',
+): Promise<ShortcutStatus> {
+  if (isTauriRuntime()) {
+    return invoke<ShortcutStatus>('create_instance_shortcut', { instanceId, target });
+  }
+  const cur = mockStore.shortcutsByInstanceId[instanceId] ?? {
+    desktopExists: false,
+    startMenuExists: false,
+  };
+  mockStore.shortcutsByInstanceId[instanceId] = {
+    desktopExists: target === 'desktop' ? true : cur.desktopExists,
+    startMenuExists: target === 'start-menu' ? true : cur.startMenuExists,
+  };
+  return getInstanceShortcuts(instanceId);
+}
+
+export async function removeInstanceShortcut(
+  instanceId: string,
+  target: 'desktop' | 'start-menu',
+): Promise<ShortcutStatus> {
+  if (isTauriRuntime()) {
+    return invoke<ShortcutStatus>('remove_instance_shortcut', { instanceId, target });
+  }
+  const cur = mockStore.shortcutsByInstanceId[instanceId] ?? {
+    desktopExists: false,
+    startMenuExists: false,
+  };
+  mockStore.shortcutsByInstanceId[instanceId] = {
+    desktopExists: target === 'desktop' ? false : cur.desktopExists,
+    startMenuExists: target === 'start-menu' ? false : cur.startMenuExists,
+  };
+  return getInstanceShortcuts(instanceId);
+}
+
+export async function dismissGuardWarning(instanceId: string): Promise<AssetsMatrix> {
+  if (isTauriRuntime()) {
+    return invoke<AssetsMatrix>('dismiss_guard_warning', { instanceId });
+  }
+  const cur = mockStore.config.dismissedGuardWarnings ?? [];
+  if (!cur.includes(instanceId)) {
+    mockStore.config.dismissedGuardWarnings = [...cur, instanceId];
+  }
+  return buildMockMatrix(mockStore);
 }
 
 export async function pickSaveFile(

@@ -73,6 +73,9 @@ export function SettingsView({
   const [defaultIsolateUserProfile, setDefaultIsolateUserProfile] = useState(
     config.defaultIsolateUserProfile ?? true,
   );
+  const [separateTaskbarIcons, setSeparateTaskbarIcons] = useState(
+    config.separateTaskbarIcons ?? true,
+  );
   const [includeAssets, setIncludeAssets] = useState(true);
   const [saving, setSaving] = useState(false);
   const [syncingGlobal, setSyncingGlobal] = useState(false);
@@ -101,6 +104,7 @@ export function SettingsView({
     setDefaultIsolateConfig(config.defaultIsolateConfig ?? true);
     setDefaultIsolateConversations(config.defaultIsolateConversations ?? true);
     setDefaultIsolateUserProfile(config.defaultIsolateUserProfile ?? true);
+    setSeparateTaskbarIcons(config.separateTaskbarIcons ?? true);
   }, [config]);
 
   const isDirty =
@@ -111,7 +115,8 @@ export function SettingsView({
     Number(pollIntervalSeconds) !== config.pollIntervalSeconds ||
     defaultIsolateConfig !== (config.defaultIsolateConfig ?? true) ||
     defaultIsolateConversations !== (config.defaultIsolateConversations ?? true) ||
-    defaultIsolateUserProfile !== (config.defaultIsolateUserProfile ?? true);
+    defaultIsolateUserProfile !== (config.defaultIsolateUserProfile ?? true) ||
+    separateTaskbarIcons !== (config.separateTaskbarIcons ?? true);
 
   async function handleSave() {
     setSaving(true);
@@ -125,6 +130,7 @@ export function SettingsView({
         defaultIsolateConfig,
         defaultIsolateConversations,
         defaultIsolateUserProfile,
+        separateTaskbarIcons,
       });
     } finally {
       setSaving(false);
@@ -140,6 +146,7 @@ export function SettingsView({
     setDefaultIsolateConfig(config.defaultIsolateConfig ?? true);
     setDefaultIsolateConversations(config.defaultIsolateConversations ?? true);
     setDefaultIsolateUserProfile(config.defaultIsolateUserProfile ?? true);
+    setSeparateTaskbarIcons(config.separateTaskbarIcons ?? true);
   }
 
   async function handleExport() {
@@ -330,6 +337,25 @@ export function SettingsView({
                 onChange={(e) => setPollIntervalSeconds(Number(e.target.value))}
               />
               <span className="hint-line">秒</span>
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">任务栏拆分为独立窗口图标</div>
+              <div className="pref-sub">按实例设置独立分组与环境角标，避免 Windows、Arch、Ubuntu 窗口叠在一起</div>
+            </div>
+            <div className="pref-ctl">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={separateTaskbarIcons}
+                className={`lib-switch ${separateTaskbarIcons ? 'on' : ''}`}
+                onClick={() => setSeparateTaskbarIcons((v) => !v)}
+              >
+                <i />
+              </button>
             </div>
           </div>
         </div>

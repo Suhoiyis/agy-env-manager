@@ -2,15 +2,19 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   adoptInstance,
   batchToggleAssets,
+  createInstanceShortcut,
+  dismissGuardWarning,
   getAssetsMatrix,
   getBootstrapState,
   getConversationDetail,
   getGlobalInstancePrefs,
   getInstancePrefsStatus,
   getInstanceRemoteControl,
+  getInstanceShortcuts,
   ingestAllExternalToLibrary,
   ingestAssetToLibrary,
   listConversations,
+  removeInstanceShortcut,
   resetMockStoreForTests,
   saveGlobalInstancePrefs,
   saveInstance,
@@ -377,5 +381,25 @@ describe('IPC bridge (preview fallback)', () => {
     expect(matrix.rows.find((r) => r.id === 'plugin:github')!.cells[key].enabled).toBe(true);
     expect(matrix.rows.find((r) => r.id === 'rule:GEMINI.md')!.cells[key].enabled).toBe(true);
     expect(matrix.rows.find((r) => r.id === 'hook:pre-commit-lint')!.cells[key].enabled).toBe(false);
+  });
+
+  it('manages instance shortcuts and supports guard health dismissal', async () => {
+    const initial = await getInstanceShortcuts('a1b2c3d4');
+    expect(initial.desktopExists).toBe(false);
+    expect(initial.startMenuExists).toBe(false);
+
+    const withDesktop = await createInstanceShortcut('a1b2c3d4', 'desktop');
+    expect(withDesktop.desktopExists).toBe(true);
+    const withBoth = await createInstanceShortcut('a1b2c3d4', 'start-menu');
+    expect(withBoth.startMenuExists).toBe(true);
+
+    const afterRemove = await removeInstanceShortcut('a1b2c3d4', 'desktop');
+    expect(afterRemove.desktopExists).toBe(false);
+    expect(afterRemove.startMenuExists).toBe(true);
+
+    const matrix = await getAssetsMatrix();
+    expect(matrix.guardHealth).toBeDefined();
+    const afterDismiss = await dismissGuardWarning('a1b2c3d4');
+    expect(afterDismiss.guardHealth?.items.some((i) => i.instanceId === 'a1b2c3d4')).toBe(false);
   });
 });

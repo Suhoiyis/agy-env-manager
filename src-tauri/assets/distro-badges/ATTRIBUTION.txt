@@ -1,0 +1,5 @@
+Linux distribution badge PNGs in this directory are rasterized from Simple Icons SVG glyphs:
+- Source: https://github.com/simple-icons/simple-icons
+- License: CC0 1.0 Universal (Public Domain Dedication)
+- Included distro slugs: archlinux, ubuntu, debian, fedora, kalilinux, opensuse, alpinelinux, nixos, manjaro, centos, rockylinux, linux.
+- windows.png uses a simple 4-pane window geometric glyph created for this project.

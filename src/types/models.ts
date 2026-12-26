@@ -1,6 +1,27 @@
 export type EnvPolicy = 'auto-follow' | 'locked';
 export type AssetKind = 'skill' | 'plugin' | 'mcp' | 'rule' | 'hook';
 export type SyncMode = 'merge' | 'mirror';
+export type IconMode = 'auto' | 'custom-badge' | 'custom-full';
+
+export interface ShortcutStatus {
+  desktopExists: boolean;
+  startMenuExists: boolean;
+  desktopPath: string;
+  startMenuPath: string;
+}
+
+export interface GuardHealthItem {
+  instanceId: string;
+  instanceName: string;
+  distro: string;
+  envKey: string;
+  missingGuards: string[];
+}
+
+export interface GuardHealthReport {
+  windowsEnabledGuards: string[];
+  items: GuardHealthItem[];
+}
 
 export interface McpMetadata {
   transport: 'http' | 'stdio' | 'unknown';
@@ -100,6 +121,7 @@ export interface InstanceProfile {
   isolateConversations: boolean;
   homeDir: string;
   wslHomeDir: string;
+  iconMode?: IconMode;
   iconPath: string;
   createdAt: string;
 }
@@ -134,6 +156,8 @@ export interface AppConfig {
   defaultIsolateConversations: boolean;
   defaultIsolateUserProfile: boolean;
   globalInstancePrefs?: GlobalInstancePrefs;
+  separateTaskbarIcons?: boolean;
+  dismissedGuardWarnings?: string[];
   instances: InstanceProfile[];
 }
 
@@ -146,6 +170,7 @@ export interface AppSettingsPatch {
   defaultIsolateConfig?: boolean;
   defaultIsolateConversations?: boolean;
   defaultIsolateUserProfile?: boolean;
+  separateTaskbarIcons?: boolean;
 }
 
 export interface InstancesSnapshot {
@@ -209,6 +234,7 @@ export interface AssetsMatrix {
   environments: EnvTarget[];
   rows: AssetMatrixRow[];
   warnings: string[];
+  guardHealth?: GuardHealthReport;
 }
 
 export interface ConversationSummary {

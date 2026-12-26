@@ -4,6 +4,7 @@ import {
   adoptInstance,
   batchToggleAssets,
   deleteInstance,
+  dismissGuardWarning,
   exitManager,
   exportConfigBundle,
   exportConversationMarkdown,
@@ -37,6 +38,7 @@ import type {
   ConversationSummary,
   GlobalInstancePrefs,
   GlobalPrefsState,
+  GuardHealthItem,
   InstanceProfile,
   InstancesSnapshot,
   NewInstanceSyncOptions,
@@ -263,10 +265,11 @@ export function App() {
     profile: InstanceProfile,
     templateInstanceId?: string | null,
     syncOptions?: NewInstanceSyncOptions | null,
+    shortcutOptions?: { createDesktopShortcut?: boolean; createStartMenuShortcut?: boolean } | null,
   ) {
     const isCreate = !profile.id;
     await runAction(async () => {
-      const next = await saveInstance(profile, templateInstanceId, syncOptions);
+      const next = await saveInstance(profile, templateInstanceId, syncOptions, shortcutOptions);
       setSnapshot(next);
       setMatrix(await getAssetsMatrix());
       await refreshGlobalPrefs();
@@ -361,6 +364,33 @@ export function App() {
     await runAction(async () => {
       applyMatrixResult(await ingestAllExternalToLibrary());
     }, '已将所有外部资产收纳至独立总库');
+  }
+
+  async function handleEnableGuards(item: GuardHealthItem) {
+    await runAction(async () => {
+      applyMatrixResult(
+        await batchToggleAssets({
+          envKey: item.envKey,
+          assetIds: item.missingGuards.map((name) => `plugin:${name}`),
+          enabled: true,
+        }),
+      );
+    }, `已为「${item.instanceName}」开启安全护栏插件`);
+  }
+
+  async function handleDismissGuardWarning(instanceId: string) {
+    await runAction(async () => {
+      const next = await dismissGuardWarning(instanceId);
+      setMatrix(next);
+      setConfig((prev) =>
+        prev
+          ? {
+              ...prev,
+              dismissedGuardWarnings: [...(prev.dismissedGuardWarnings ?? []), instanceId],
+            }
+          : prev,
+      );
+    }, '已忽略该实例的护栏提醒');
   }
 
   async function handleSelectConversation(summary: ConversationSummary) {
@@ -543,6 +573,9 @@ export function App() {
             isolateUserProfile: config.defaultIsolateUserProfile ?? true,
           }}
           resolvedPrimaryId={globalPrefsState?.resolvedPrimaryId ?? ''}
+          guardHealth={matrix?.guardHealth}
+          onEnableGuards={handleEnableGuards}
+          onDismissGuardWarning={handleDismissGuardWarning}
           onSaveProfile={handleSaveProfile}
           onNotify={pushToast}
           onRemoteControlSaved={(msg) => pushToast(msg, 'info')}
@@ -565,6 +598,8 @@ export function App() {
             onSyncTarget={handleSyncTarget}
             onIngest={handleIngestAsset}
             onIngestAllExternal={handleIngestAllExternal}
+            onEnableGuards={handleEnableGuards}
+            onDismissGuardWarning={handleDismissGuardWarning}
             onOpenFolder={handleOpenFolder}
           />
         ) : (

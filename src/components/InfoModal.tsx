@@ -60,7 +60,7 @@ export function InfoModal({ kind, onClose }: InfoModalProps) {
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="info-modal-title" onClick={onClose}>
-      <div className="modal-panel" style={{ width: 'min(540px, 100%)', maxHeight: '82vh', display: 'flex', flexDirection: 'column' }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-panel" style={{ width: 'min(540px, 100%)', maxWidth: 'none', maxHeight: '82vh', display: 'flex', flexDirection: 'column' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3 id="info-modal-title">{title}</h3>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">

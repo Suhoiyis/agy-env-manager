@@ -58,6 +58,7 @@ function planSpring(fromY: number, fromVy: number, targetY: number) {
 
 function SidebarNavRow({
   active,
+  flightKey,
   label,
   count,
   icon,
@@ -65,6 +66,7 @@ function SidebarNavRow({
   onClick,
 }: {
   active: boolean;
+  flightKey: NavTab;
   label: string;
   count?: number;
   icon: React.ReactNode;
@@ -81,8 +83,10 @@ function SidebarNavRow({
       onMouseEnter={trigger}
       onClick={onClick}
     >
-      {icon}
-      <span>{label}</span>
+      <span className="nav-flight-anchor" data-nav-flight={flightKey}>
+        {icon}
+        <span>{label}</span>
+      </span>
       {count !== undefined && count > 0 && <em>{count}</em>}
     </button>
   );
@@ -221,9 +225,10 @@ export function SpringSidebar({
           <span className="nav-gl">环境管理</span>
           <SidebarNavRow
             active={activeTab === 'instances'}
-            label="实例与环境"
+            flightKey="instances"
+            label="实例"
             count={managedCount}
-            icon={<InstancesNavIcon />}
+            icon={<InstancesNavIcon size={15} />}
             buttonRef={(el) => {
               rowRefs.current.instances = el;
             }}
@@ -231,9 +236,10 @@ export function SpringSidebar({
           />
           <SidebarNavRow
             active={activeTab === 'matrix'}
-            label="资产与配置"
+            flightKey="matrix"
+            label="资产"
             count={assetCount}
-            icon={<MatrixNavIcon />}
+            icon={<MatrixNavIcon size={15} />}
             buttonRef={(el) => {
               rowRefs.current.matrix = el;
             }}
@@ -241,9 +247,10 @@ export function SpringSidebar({
           />
           <SidebarNavRow
             active={activeTab === 'conversations'}
-            label="会话中心"
+            flightKey="conversations"
+            label="会话"
             count={conversationCount}
-            icon={<ConversationsNavIcon />}
+            icon={<ConversationsNavIcon size={15} />}
             buttonRef={(el) => {
               rowRefs.current.conversations = el;
             }}
@@ -260,8 +267,10 @@ export function SpringSidebar({
           onMouseEnter={settingsPlay.trigger}
           onClick={() => onSelectTab('settings')}
         >
-          <SettingsNavIcon size={15} />
-          <span>设置与备份</span>
+          <span className="nav-flight-anchor" data-nav-flight="settings">
+            <SettingsNavIcon size={15} />
+            <span>设置</span>
+          </span>
         </button>
 
         <div className="side-status" title={`WSL: ${wslLabel}`}>

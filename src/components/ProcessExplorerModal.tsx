@@ -102,7 +102,7 @@ export function ProcessExplorerModal({
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="proc-modal-title" onClick={onClose}>
-      <div className="modal-panel" style={{ width: 'min(700px, 100%)', maxHeight: '84vh', display: 'flex', flexDirection: 'column' }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-panel" style={{ width: 'min(720px, 100%)', maxWidth: 'none', maxHeight: '84vh', display: 'flex', flexDirection: 'column' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3 id="proc-modal-title">进程资源管理器</h3>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

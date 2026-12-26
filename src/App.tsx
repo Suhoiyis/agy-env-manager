@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   adoptInstance,
   batchToggleAssets,
@@ -57,6 +57,13 @@ import type {
   ToggleAssetRequest,
 } from './types/models';
 import { SpringSidebar, type NavTab } from './components/SpringSidebar';
+import {
+  cancelNavFlight,
+  captureNavSnapshot,
+  captureRestingNavSnapshot,
+  launchNavFlight,
+  type FlightSnapshot,
+} from './components/navFlight';
 import { TitleBar } from './components/TitleBar';
 import { CloseConfirmModal } from './components/CloseConfirmModal';
 import { CommandPalette } from './components/CommandPalette';
@@ -117,6 +124,49 @@ export function App() {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [infoModal, setInfoModal] = useState<InfoModalKind | null>(null);
   const [createSignal, setCreateSignal] = useState(0);
+  const pendingFlightRef = useRef<{ from: FlightSnapshot; toScope: 'sidebar' | 'header' } | null>(null);
+
+  const toggleSidebar = useCallback(
+    (nextOpen?: boolean) => {
+      const target = nextOpen ?? !sidebarOpen;
+      if (target === sidebarOpen) return;
+      const reduced =
+        reduceMotion ||
+        document.documentElement.getAttribute('data-motion') === 'reduce' ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reduced) {
+        pendingFlightRef.current = null;
+        cancelNavFlight();
+        setSidebarOpen(target);
+        return;
+      }
+      const fromScope: 'sidebar' | 'header' = sidebarOpen ? 'sidebar' : 'header';
+      const toScope: 'sidebar' | 'header' = target ? 'sidebar' : 'header';
+      pendingFlightRef.current = {
+        from: captureNavSnapshot(fromScope),
+        toScope,
+      };
+      setSidebarOpen(target);
+    },
+    [sidebarOpen, reduceMotion],
+  );
+
+  useLayoutEffect(() => {
+    const pending = pendingFlightRef.current;
+    if (!pending) return;
+    pendingFlightRef.current = null;
+    const to = captureRestingNavSnapshot(pending.toScope);
+    launchNavFlight({
+      from: pending.from,
+      to,
+      toScope: pending.toScope,
+      activeTab: tab,
+    });
+  }, [sidebarOpen, tab]);
+
+  useEffect(() => {
+    return () => cancelNavFlight();
+  }, []);
 
   const pushToast = useCallback((message: string, kind: Toast['kind'] = 'info') => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -671,7 +721,7 @@ export function App() {
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
-        setSidebarOpen((v) => !v);
+        toggleSidebar();
       } else if ((e.ctrlKey || e.metaKey) && e.key === ',') {
         e.preventDefault();
         setTab('settings');
@@ -778,7 +828,7 @@ export function App() {
         open={sidebarOpen}
         activeTab={tab}
         onSelectTab={setTab}
-        onToggleOpen={() => setSidebarOpen(false)}
+        onToggleOpen={() => toggleSidebar(false)}
         runningCount={runningCount}
         managedCount={snapshot.managed.length}
         assetCount={matrix?.rows.length ?? 0}
@@ -793,7 +843,7 @@ export function App() {
         tab={tab}
         title={TAB_TITLES[tab]}
         sidebarOpen={sidebarOpen}
-        onExpandSidebar={() => setSidebarOpen(true)}
+        onExpandSidebar={() => toggleSidebar(true)}
         onSelectTab={setTab}
         isPreviewMode={isPreviewMode}
         spinning={spinning}
@@ -922,7 +972,7 @@ export function App() {
           onOpenDataDir={(kind) => void handleOpenDataDir(kind)}
           onRefresh={() => void handleGlobalRefresh()}
           onCycleTheme={cycleTheme}
-          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onToggleSidebar={() => toggleSidebar()}
           onOpenSettings={() => setTab('settings')}
           onOpenShortcuts={() => setInfoModal('shortcuts')}
           onReportIssue={() => void handleReportIssue()}
@@ -953,6 +1003,8 @@ export function App() {
       )}
 
       {infoModal && <InfoModal kind={infoModal} onClose={() => setInfoModal(null)} />}
+
+      <div id="nav-flight-layer" className="nav-flight-layer" aria-hidden="true" />
 
       <div className="toast-stack" aria-live="polite">
         {toasts.map((t) => (

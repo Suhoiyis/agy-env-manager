@@ -4,6 +4,8 @@ export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
   count?: number;
+  icon?: React.ReactNode;
+  flightKey?: string;
 }
 
 interface SegmentedControlProps<T extends string> {
@@ -88,7 +90,13 @@ export function SegmentedControl<T extends string>({
             className={`opt ${active ? 'on' : ''}`}
             onClick={() => onChange(opt.value)}
           >
-            <span>{opt.label}</span>
+            <span
+              className="opt-inner"
+              data-nav-flight={opt.flightKey}
+            >
+              {opt.icon}
+              <span>{opt.label}</span>
+            </span>
             {opt.count !== undefined && <em>{opt.count}</em>}
           </button>
         );

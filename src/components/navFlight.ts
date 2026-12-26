@@ -1,0 +1,227 @@
+export type NavTabId = 'instances' | 'matrix' | 'conversations' | 'settings';
+
+export interface NavItemDef {
+  id: NavTabId;
+  label: string;
+}
+
+export const NAV_ITEMS: readonly NavItemDef[] = [
+  { id: 'instances', label: '实例' },
+  { id: 'matrix', label: '资产' },
+  { id: 'conversations', label: '会话' },
+  { id: 'settings', label: '设置' },
+];
+
+export interface FlightSnapshotEntry {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  iconSvgHtml: string;
+  label: string;
+}
+
+export type FlightSnapshot = Partial<Record<NavTabId, FlightSnapshotEntry>>;
+
+const STEP_MS = 1000 / 60;
+
+export interface SpringTrajectory {
+  points: { x: number; y: number }[];
+  durationMs: number;
+}
+
+/**
+ * Computes a critically/slightly-underdamped 2D spring path between two points.
+ * Matches the feel of the sidebar accent indicator in SpringSidebar.tsx.
+ */
+export function planSpring2D(
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  response = 0.30,
+  damping = 0.84,
+): SpringTrajectory {
+  const k = (2 * Math.PI / response) ** 2;
+  const c = (4 * Math.PI * damping) / response;
+  let x = fromX;
+  let y = fromY;
+  let vx = 0;
+  let vy = 0;
+  const points: { x: number; y: number }[] = [{ x, y }];
+  const maxFrames = 90;
+
+  for (let n = 0; n < maxFrames; n++) {
+    for (let i = 0; i < 4; i++) {
+      const dt = STEP_MS / 4000;
+      vx += (k * (toX - x) - c * vx) * dt;
+      vy += (k * (toY - y) - c * vy) * dt;
+      x += vx * dt;
+      y += vy * dt;
+    }
+    if (
+      Math.abs(toX - x) < 0.25 &&
+      Math.abs(toY - y) < 0.25 &&
+      Math.abs(vx) < 4 &&
+      Math.abs(vy) < 4
+    ) {
+      break;
+    }
+    points.push({ x, y });
+  }
+  points.push({ x: toX, y: toY });
+  return {
+    points,
+    durationMs: Math.max(STEP_MS, (points.length - 1) * STEP_MS),
+  };
+}
+
+function selectorForScope(scope: 'sidebar' | 'header'): string {
+  return scope === 'sidebar' ? '.sidebar [data-nav-flight]' : '.top-bar [data-nav-flight]';
+}
+
+export function captureNavSnapshot(scope: 'sidebar' | 'header'): FlightSnapshot {
+  const snap: FlightSnapshot = {};
+  const els = document.querySelectorAll<HTMLElement>(selectorForScope(scope));
+  els.forEach((el) => {
+    const id = el.getAttribute('data-nav-flight') as NavTabId | null;
+    if (!id) return;
+    const rect = el.getBoundingClientRect();
+    const svg = el.querySelector('svg');
+    const itemDef = NAV_ITEMS.find((n) => n.id === id);
+    snap[id] = {
+      x: rect.left,
+      y: rect.top,
+      width: rect.width,
+      height: rect.height,
+      iconSvgHtml: svg ? svg.outerHTML : '',
+      label: itemDef?.label ?? el.textContent?.trim() ?? '',
+    };
+  });
+  return snap;
+}
+
+/**
+ * Captures the destination resting positions of navigation items in viewport space,
+ * compensating for CSS slide transforms on `.sidebar` so flight lands on the exact final pixel.
+ */
+export function captureRestingNavSnapshot(scope: 'sidebar' | 'header'): FlightSnapshot {
+  const snap: FlightSnapshot = {};
+  const host =
+    scope === 'sidebar'
+      ? document.querySelector<HTMLElement>('.sidebar')
+      : document.querySelector<HTMLElement>('.top-bar');
+  const hostLeft = host ? host.getBoundingClientRect().left : 0;
+
+  const els = document.querySelectorAll<HTMLElement>(selectorForScope(scope));
+  els.forEach((el) => {
+    const id = el.getAttribute('data-nav-flight') as NavTabId | null;
+    if (!id) return;
+    const rect = el.getBoundingClientRect();
+    const svg = el.querySelector('svg');
+    const itemDef = NAV_ITEMS.find((n) => n.id === id);
+    // Sidebar rests at left: 0; top-bar also rests at left: 0 (not shifted by sidebar transform).
+    const restingX = scope === 'sidebar' ? rect.left - hostLeft : rect.left;
+    snap[id] = {
+      x: restingX,
+      y: rect.top,
+      width: rect.width,
+      height: rect.height,
+      iconSvgHtml: svg ? svg.outerHTML : '',
+      label: itemDef?.label ?? el.textContent?.trim() ?? '',
+    };
+  });
+  return snap;
+}
+
+let activeAnimations: Animation[] = [];
+let activeHiddenEls: HTMLElement[] = [];
+
+export function cancelNavFlight(): void {
+  for (const anim of activeAnimations) {
+    try {
+      anim.cancel();
+    } catch {
+      // Ignore already cancelled animations
+    }
+  }
+  activeAnimations = [];
+  for (const el of activeHiddenEls) {
+    el.classList.remove('nav-flight-hidden');
+  }
+  activeHiddenEls = [];
+  const layer = document.getElementById('nav-flight-layer');
+  if (layer) layer.innerHTML = '';
+}
+
+export function launchNavFlight(params: {
+  from: FlightSnapshot;
+  to: FlightSnapshot;
+  toScope: 'sidebar' | 'header';
+  activeTab: NavTabId;
+}): void {
+  cancelNavFlight();
+
+  const layer = document.getElementById('nav-flight-layer');
+  if (!layer) return;
+
+  const targetEls = Array.from(
+    document.querySelectorAll<HTMLElement>(selectorForScope(params.toScope)),
+  );
+  const anims: Animation[] = [];
+  const hidden: HTMLElement[] = [];
+
+  NAV_ITEMS.forEach((item, idx) => {
+    const fromEntry = params.from[item.id];
+    const toEntry = params.to[item.id];
+    if (!fromEntry || !toEntry) return;
+    if (Math.hypot(toEntry.x - fromEntry.x, toEntry.y - fromEntry.y) < 1) return;
+
+    const targetEl = targetEls.find((el) => el.getAttribute('data-nav-flight') === item.id);
+    if (!targetEl || typeof HTMLElement.prototype.animate !== 'function') return;
+
+    targetEl.classList.add('nav-flight-hidden');
+    hidden.push(targetEl);
+
+    const flyer = document.createElement('div');
+    flyer.className = `nav-flyer ${item.id === params.activeTab ? 'on' : ''}`;
+    flyer.style.left = '0px';
+    flyer.style.top = '0px';
+    flyer.style.height = `${Math.round(toEntry.height)}px`;
+    flyer.innerHTML = `${toEntry.iconSvgHtml || fromEntry.iconSvgHtml}<span>${item.label}</span>`;
+    layer.appendChild(flyer);
+
+    // Align vertically by center so sidebar rows and header pills feel locked on the same axis.
+    const startY = fromEntry.y + (fromEntry.height - toEntry.height) / 2;
+    const traj = planSpring2D(fromEntry.x, startY, toEntry.x, toEntry.y);
+    const delay = idx * 18;
+
+    flyer.style.transform = `translate3d(${fromEntry.x}px, ${startY}px, 0)`;
+
+    const anim = flyer.animate(
+      traj.points.map((pt) => ({ transform: `translate3d(${pt.x}px, ${pt.y}px, 0)` })),
+      {
+        duration: traj.durationMs,
+        delay,
+        easing: 'linear',
+        fill: 'both',
+      },
+    );
+    anims.push(anim);
+  });
+
+  if (anims.length === 0) {
+    for (const el of hidden) el.classList.remove('nav-flight-hidden');
+    layer.innerHTML = '';
+    return;
+  }
+
+  activeAnimations = anims;
+  activeHiddenEls = hidden;
+
+  Promise.allSettled(anims.map((a) => a.finished)).then(() => {
+    // Guard against a newer flight having superseded this one.
+    if (activeAnimations !== anims) return;
+    cancelNavFlight();
+  });
+}

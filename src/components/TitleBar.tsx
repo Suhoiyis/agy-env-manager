@@ -8,7 +8,14 @@ import {
   toggleMaximizeMainWindow,
 } from '../api/bridge';
 import { AppMenu, type AppMenuProps } from './AppMenu';
-import { BrandLayersIcon, SidebarToggleIcon } from './NavIcons';
+import {
+  BrandLayersIcon,
+  ConversationsNavIcon,
+  InstancesNavIcon,
+  MatrixNavIcon,
+  SettingsNavIcon,
+  SidebarToggleIcon,
+} from './NavIcons';
 import { SegmentedControl } from './SegmentedControl';
 import type { NavTab } from './SpringSidebar';
 import type { ThemePref } from './ThemeManager';
@@ -78,11 +85,15 @@ export function TitleBar({
 
   return (
     <header
-      className={`top-bar ${focused ? '' : 'window-blurred'}`}
+      className={`top-bar ${sidebarOpen ? '' : 'sidebar-collapsed'} ${focused ? '' : 'window-blurred'}`}
       data-tauri-drag-region
     >
       <div className="top-left" data-tauri-drag-region>
-        {!sidebarOpen && (
+        {sidebarOpen ? (
+          <span className="top-crumb" data-tauri-drag-region>
+            {title}
+          </span>
+        ) : (
           <>
             <button
               type="button"
@@ -96,58 +107,39 @@ export function TitleBar({
             <span className="brand-mark" data-tauri-drag-region>
               <BrandLayersIcon size={17} />
             </span>
+            <SegmentedControl
+              variant="header"
+              value={tab}
+              onChange={onSelectTab}
+              ariaLabel="主导航"
+              options={[
+                { value: 'instances', label: '实例', flightKey: 'instances', icon: <InstancesNavIcon size={14} /> },
+                { value: 'matrix', label: '资产', flightKey: 'matrix', icon: <MatrixNavIcon size={14} /> },
+                { value: 'conversations', label: '会话', flightKey: 'conversations', icon: <ConversationsNavIcon size={14} /> },
+                { value: 'settings', label: '设置', flightKey: 'settings', icon: <SettingsNavIcon size={14} /> },
+              ]}
+            />
           </>
         )}
-        <span className="top-crumb" data-tauri-drag-region>
-          {title}
-        </span>
       </div>
 
-      {sidebarOpen ? (
-        <div className="top-center-slot" data-tauri-drag-region>
-          <button
-            type="button"
-            className="cmd-trigger"
-            onClick={menuProps.onOpenCommandPalette}
-            title="搜索命令、实例或会话 (Ctrl+K)"
-            aria-label="搜索命令、实例或会话"
-          >
-            <Search size={13} />
-            <span className="cmd-trigger-text">搜索命令、实例或会话…</span>
-            <kbd className="cmd-trigger-kbd">Ctrl K</kbd>
-          </button>
-        </div>
-      ) : (
-        <div className="top-center-slot" data-tauri-drag-region>
-          <SegmentedControl
-            variant="header"
-            value={tab}
-            onChange={onSelectTab}
-            ariaLabel="主导航"
-            options={[
-              { value: 'instances', label: '实例' },
-              { value: 'matrix', label: '资产' },
-              { value: 'conversations', label: '会话' },
-              { value: 'settings', label: '设置' },
-            ]}
-          />
-        </div>
-      )}
+      <div className="top-center-slot" data-tauri-drag-region>
+        <button
+          type="button"
+          className="cmd-trigger"
+          onClick={menuProps.onOpenCommandPalette}
+          title="搜索命令、实例或会话 (Ctrl+K)"
+          aria-label="搜索命令、实例或会话"
+        >
+          <Search size={13} />
+          <span className="cmd-trigger-text">搜索命令、实例或会话…</span>
+          <kbd className="cmd-trigger-kbd">Ctrl K</kbd>
+        </button>
+      </div>
 
       <div className="top-right" data-tauri-drag-region>
         <div className="top-actions">
           {isPreviewMode && <span className="preview-pill">预览数据</span>}
-          {!sidebarOpen && (
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={menuProps.onOpenCommandPalette}
-              title="搜索命令、实例或会话 (Ctrl+K)"
-              aria-label="搜索命令、实例或会话"
-            >
-              <Search size={14} />
-            </button>
-          )}
           <button
             type="button"
             className={`icon-btn ${spinning ? 'spinning' : ''}`}

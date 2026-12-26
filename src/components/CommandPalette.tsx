@@ -239,10 +239,10 @@ export function CommandPalette({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
-      // Show instances, core actions, and top 5 recent conversations by default.
+      // Show instances, core actions, and top 4 recent conversations by default so nothing clips mid-row.
       const insts = allItems.filter((i) => i.group === '实例');
-      const acts = allItems.filter((i) => i.group === '应用动作').slice(0, 8);
-      const convs = allItems.filter((i) => i.group === '会话').slice(0, 5);
+      const acts = allItems.filter((i) => i.group === '应用动作').slice(0, 6);
+      const convs = allItems.filter((i) => i.group === '会话').slice(0, 4);
       return [...insts, ...acts, ...convs];
     }
     return allItems.filter((item) => {

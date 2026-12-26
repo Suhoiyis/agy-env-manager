@@ -1,6 +1,13 @@
-# Antigravity WSL 环境管理器
+<p align="center">
+  <img src="src-tauri/icons/icon.png" width="108" height="108" alt="Antigravity WSL 环境管理器 Logo" />
+</p>
 
-面向 **Windows + 多 WSL 并行开发**的 Antigravity 桌面控制中心，基于 **Tauri v2（Rust + React/TypeScript）** 构建。采用原创 **Windows 11 Fluent Mist** 视觉语言，低常驻内存，支持系统托盘驻留与 Windows 自动化打包分发。
+<h1 align="center">Antigravity WSL 环境管理器</h1>
+
+<p align="center">
+  面向 <strong>Windows + 多 WSL 并行开发</strong>的 Antigravity 桌面控制中心，基于 <strong>Tauri v2（Rust + React/TypeScript）</strong> 构建。<br />
+  采用原创 <strong>Windows 11 Fluent Mist</strong> 视觉语言，低常驻内存，支持系统托盘驻留与 Windows 自动化打包分发。
+</p>
 
 ## 核心功能
 
@@ -37,6 +44,7 @@
 ```text
 agy-env-manager/
 ├── .github/workflows/build-release.yml  # GitHub Actions Windows 自动打包与 Release 发布
+├── public/                              # 网页端 favicon.svg
 ├── src/                                 # React + TypeScript + Vite 前端
 │   ├── api/                             # Tauri IPC 封装、浏览器预览 Mock 与 Vitest 测试
 │   ├── components/                      # 侧栏、分段控件、弹窗与护栏提示条
@@ -44,6 +52,7 @@ agy-env-manager/
 │   ├── types/                           # 前后端共享数据模型类型
 │   └── views/                           # 实例与环境 / 资产与配置 / 会话中心 / 设置与备份
 ├── src-tauri/                           # Rust Tauri v2 后端
+│   ├── icons/                           # 应用原创图标矢量源（app-icon.svg）、多尺寸 PNG 与混合格式 icon.ico
 │   ├── assets/distro-badges/            # CC0 Simple Icons 发行版角标 PNG 与归属说明
 │   └── src/
 │       ├── assets_library.rs            # 五大资产扫描、无损开关、合并/镜像同步、护栏体检
@@ -82,4 +91,5 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 ## 致谢与许可
 
+- 应用主图标（`src-tauri/icons/app-icon.svg`、`public/favicon.svg` 及导出的 PNG / `icon.ico`）为本项目原创矢量设计。
 - Linux 发行版角标 PNG 光栅化自 [Simple Icons](https://github.com/simple-icons/simple-icons)（CC0 1.0 Universal Public Domain），详请参阅 `src-tauri/assets/distro-badges/ATTRIBUTION.txt`。

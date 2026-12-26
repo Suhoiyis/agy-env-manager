@@ -1,0 +1,96 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- 100% original sculpted 90-deg-clockwise winged arch '>' path (strictly symmetrical around y=256) -->
+    <!-- Lush rounded apex (142px crown), substantial ~52-70px S-curve winged arms, smooth rounded wingtips -->
+    <path id="f1_wing" d="
+      M 52 72
+      C 70 58, 92 70, 128 92
+      C 178 122, 232 134, 282 162
+      C 318 182, 338 214, 338 256
+      C 338 298, 318 330, 282 350
+      C 232 378, 178 390, 128 420
+      C 92 442, 70 454, 52 440
+      C 34 426, 40 402, 64 384
+      C 110 350, 152 332, 176 304
+      C 192 286, 196 272, 196 256
+      C 196 240, 192 226, 176 208
+      C 152 180, 110 162, 64 128
+      C 40 110, 34 86, 52 72
+      Z
+    "/>
+
+    <clipPath id="f1_wing_clip">
+      <use href="#f1_wing"/>
+    </clipPath>
+
+    <!-- Rich luminous base rainbow flow (vibrant on both white and dark surfaces) -->
+    <linearGradient id="f1_base_grad" x1="120" y1="62" x2="120" y2="450" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2B7BFF"/>
+      <stop offset="28%" stop-color="#00C264"/>
+      <stop offset="50%" stop-color="#FFD82B"/>
+      <stop offset="72%" stop-color="#FF6A30"/>
+      <stop offset="100%" stop-color="#F73A3A"/>
+    </linearGradient>
+
+    <!-- Organic soft radial color blooms -->
+    <filter id="f1_mesh_blur" x="-60%" y="-60%" width="220%" height="220%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="40"/>
+    </filter>
+    <filter id="f1_soft_shadow" x="-30%" y="-30%" width="160%" height="165%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0f172a" flood-opacity="0.18"/>
+    </filter>
+    <filter id="f1_cursor_shadow" x="-40%" y="-60%" width="180%" height="220%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#0c4a6e" flood-opacity="0.28"/>
+    </filter>
+
+    <!-- Fluent vibrant sky-to-cobalt blue cursor '_' (crisp on both light and dark taskbars) -->
+    <linearGradient id="f1_cursor_grad" x1="326" y1="388" x2="480" y2="442" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="52%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+
+    <linearGradient id="f1_satin" x1="190" y1="58" x2="190" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="f1_cursor_spec" x1="403" y1="388" x2="403" y2="418" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Frameless transparent sculpted arch-wing '>' -->
+  <g filter="url(#f1_soft_shadow)">
+    <g clip-path="url(#f1_wing_clip)">
+      <rect x="10" y="30" width="360" height="452" fill="url(#f1_base_grad)"/>
+      <g filter="url(#f1_mesh_blur)">
+        <!-- Upper wing royal & sky blue -->
+        <ellipse cx="66" cy="96" rx="108" ry="82" fill="#2578FF"/>
+        <ellipse cx="148" cy="196" rx="86" ry="70" fill="#4C9AFF"/>
+        <!-- Upper shoulder emerald green -->
+        <ellipse cx="212" cy="148" rx="106" ry="80" fill="#00C466"/>
+        <ellipse cx="122" cy="148" rx="82" ry="66" fill="#00BA63" opacity="0.62"/>
+        <!-- Right rounded apex warm golden yellow -->
+        <ellipse cx="320" cy="236" rx="110" ry="96" fill="#FFE135"/>
+        <ellipse cx="282" cy="288" rx="90" ry="82" fill="#FBBC04" opacity="0.76"/>
+        <!-- Lower shoulder & wing coral red & orange -->
+        <ellipse cx="232" cy="374" rx="116" ry="88" fill="#FF5A36"/>
+        <ellipse cx="82" cy="414" rx="122" ry="88" fill="#FC3E3A"/>
+        <!-- Cool subtle inner arch depth -->
+        <ellipse cx="144" cy="316" rx="64" ry="58" fill="#3B82F6" opacity="0.42"/>
+      </g>
+      <rect x="10" y="40" width="360" height="230" fill="url(#f1_satin)"/>
+      <use href="#f1_wing" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="5" fill="none"/>
+      <use href="#f1_wing" stroke="#0F172A" stroke-opacity="0.09" stroke-width="2" fill="none"/>
+    </g>
+  </g>
+
+  <!-- Frameless Fluent cobalt/sky terminal underscore cursor '_' -->
+  <g filter="url(#f1_cursor_shadow)">
+    <rect x="326" y="388" width="154" height="54" rx="27" fill="url(#f1_cursor_grad)"/>
+    <rect x="326" y="388" width="154" height="28" rx="27" fill="url(#f1_cursor_spec)"/>
+    <rect x="328" y="390" width="150" height="50" rx="25" stroke="#E0F2FE" stroke-opacity="0.42" stroke-width="2.5" fill="none"/>
+  </g>
+</svg>

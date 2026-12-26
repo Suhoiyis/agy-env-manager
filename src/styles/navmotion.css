@@ -3,14 +3,6 @@
   transform-box: fill-box;
 }
 
-/* Brand mark: dual overlapping terminal panes */
-.nav-play .pane-back {
-  animation: nm-pane-back 360ms var(--nm-out);
-}
-.nav-play .pane-front {
-  animation: nm-pane-front 360ms var(--nm-out);
-}
-
 /* Instances: terminal prompt nudges and cursor blinks */
 .nav-play .tm-prompt {
   animation: nm-prompt 300ms var(--nm-out);
@@ -50,14 +42,6 @@
   animation: nm-spin360 .72s linear infinite;
 }
 
-@keyframes nm-pane-back {
-  0%, 100% { transform: none; }
-  45% { transform: translate(1.2px, -1.2px); }
-}
-@keyframes nm-pane-front {
-  0%, 100% { transform: none; }
-  45% { transform: translate(-.6px, .6px); }
-}
 @keyframes nm-prompt {
   0%, 100% { transform: none; }
   40% { transform: translateX(1.3px); }

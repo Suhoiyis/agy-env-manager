@@ -17,15 +17,38 @@ export function useNavPlay(durationMs = 420) {
   return { playClass: playing ? 'nav-play' : '', trigger };
 }
 
-/* Original overlapping dual-environment terminal pane mark */
+/* Original frameless sculpted winged '>_ ' brand mark (F1) */
 export function BrandLayersIcon({ size = 18 }: { size?: number }) {
   return (
-    <svg viewBox="0 0 20 20" width={size} height={size} aria-hidden="true">
-      <g fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
-        <rect className="pane-back" x="6.5" y="3.2" width="10.2" height="9.2" rx="2" opacity="0.55" />
-        <rect className="pane-front" x="3.2" y="7.4" width="10.4" height="9.2" rx="2" fill="var(--bg-rail, var(--bg))" />
-        <path className="pane-front" d="M6.2 11l1.8 1.5-1.8 1.5" />
-      </g>
+    <svg viewBox="0 0 20 20" width={size} height={size} fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="agy-brand-wing" x1="5" y1="2.4" x2="5" y2="17.6" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#2B7BFF" />
+          <stop offset="28%" stopColor="#00C264" />
+          <stop offset="50%" stopColor="#FFD82B" />
+          <stop offset="72%" stopColor="#FF6A30" />
+          <stop offset="100%" stopColor="#F73A3A" />
+        </linearGradient>
+        <linearGradient id="agy-brand-cursor" x1="12.2" y1="14.2" x2="18" y2="16.6" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#38BDF8" />
+          <stop offset="52%" stopColor="#0284C7" />
+          <stop offset="100%" stopColor="#1D4ED8" />
+        </linearGradient>
+      </defs>
+      <path
+        className="tm-prompt"
+        d="M2.03 2.81C2.73 2.27 3.59 2.73 5 3.59C6.95 4.77 9.06 5.23 11.02 6.33C12.42 7.11 13.2 8.36 13.2 10C13.2 11.64 12.42 12.89 11.02 13.67C9.06 14.77 6.95 15.23 5 16.41C3.59 17.27 2.73 17.73 2.03 17.19C1.33 16.64 1.56 15.7 2.5 15C4.3 13.67 5.94 12.97 6.88 11.88C7.5 11.17 7.66 10.63 7.66 10C7.66 9.38 7.5 8.83 6.88 8.13C5.94 7.03 4.3 6.33 2.5 5C1.56 4.3 1.33 3.36 2.03 2.81Z"
+        fill="url(#agy-brand-wing)"
+      />
+      <rect
+        className="tm-cursor"
+        x="12.2"
+        y="14.2"
+        width="5.8"
+        height="2.4"
+        rx="1.2"
+        fill="url(#agy-brand-cursor)"
+      />
     </svg>
   );
 }

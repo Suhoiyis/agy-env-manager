@@ -13,6 +13,7 @@ import {
   Search,
   ShieldCheck,
 } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 export interface AppMenuProps {
   onOpenCommandPalette: () => void;
@@ -39,6 +40,7 @@ export function AppMenu({
   onOpenAbout,
   onForceExit,
 }: AppMenuProps) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [dirsOpen, setDirsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -78,8 +80,8 @@ export function AppMenu({
         type="button"
         className={`icon-btn ${open ? 'on' : ''}`}
         onClick={() => setOpen((v) => !v)}
-        title="更多选项"
-        aria-label="更多选项"
+        title={t('menu.more')}
+        aria-label={t('menu.more')}
         aria-haspopup="menu"
         aria-expanded={open}
       >
@@ -87,7 +89,7 @@ export function AppMenu({
       </button>
 
       {open && (
-        <div className="app-menu-pop" role="menu" aria-label="应用菜单">
+        <div className="app-menu-pop" role="menu" aria-label={t('menu.appMenuAria')}>
           <button
             type="button"
             role="menuitem"
@@ -95,7 +97,7 @@ export function AppMenu({
             onClick={() => run(onOpenCommandPalette)}
           >
             <Search size={14} className="menu-ic" />
-            <span className="menu-label">命令与快速搜索</span>
+            <span className="menu-label">{t('menu.commandPalette')}</span>
             <kbd className="menu-kbd">Ctrl K</kbd>
           </button>
 
@@ -106,7 +108,7 @@ export function AppMenu({
             onClick={() => run(onOpenProcessExplorer)}
           >
             <Activity size={14} className="menu-ic" />
-            <span className="menu-label">进程资源管理器</span>
+            <span className="menu-label">{t('menu.processExplorer')}</span>
           </button>
 
           <div
@@ -123,7 +125,7 @@ export function AppMenu({
               onClick={() => setDirsOpen((v) => !v)}
             >
               <FolderOpen size={14} className="menu-ic" />
-              <span className="menu-label">打开数据目录</span>
+              <span className="menu-label">{t('menu.openDataDir')}</span>
               <ChevronRight size={13} className="menu-chev" />
             </button>
             {dirsOpen && (
@@ -134,7 +136,7 @@ export function AppMenu({
                   className="menu-item"
                   onClick={() => run(() => onOpenDataDir('config'))}
                 >
-                  <span className="menu-label">配置目录 (AgyEnvManager)</span>
+                  <span className="menu-label">{t('menu.dirConfig')}</span>
                 </button>
                 <button
                   type="button"
@@ -142,7 +144,7 @@ export function AppMenu({
                   className="menu-item"
                   onClick={() => run(() => onOpenDataDir('library'))}
                 >
-                  <span className="menu-label">独立资产总库</span>
+                  <span className="menu-label">{t('menu.dirLibrary')}</span>
                 </button>
                 <button
                   type="button"
@@ -150,7 +152,7 @@ export function AppMenu({
                   className="menu-item"
                   onClick={() => run(() => onOpenDataDir('profiles'))}
                 >
-                  <span className="menu-label">Profiles 根目录</span>
+                  <span className="menu-label">{t('menu.dirProfiles')}</span>
                 </button>
               </div>
             )}
@@ -165,7 +167,7 @@ export function AppMenu({
             onClick={() => run(onOpenShortcuts)}
           >
             <Keyboard size={14} className="menu-ic" />
-            <span className="menu-label">快捷键与使用提示</span>
+            <span className="menu-label">{t('menu.shortcuts')}</span>
           </button>
 
           <button
@@ -175,7 +177,7 @@ export function AppMenu({
             onClick={() => run(onOpenDocs)}
           >
             <BookOpen size={14} className="menu-ic" />
-            <span className="menu-label">项目文档 (GitHub)</span>
+            <span className="menu-label">{t('menu.docs')}</span>
           </button>
 
           <button
@@ -185,7 +187,7 @@ export function AppMenu({
             onClick={() => run(onReportIssue)}
           >
             <Bug size={14} className="menu-ic" />
-            <span className="menu-label">报告问题…</span>
+            <span className="menu-label">{t('menu.reportIssue')}</span>
           </button>
 
           <button
@@ -195,7 +197,7 @@ export function AppMenu({
             onClick={() => run(onOpenLicense)}
           >
             <Scale size={14} className="menu-ic" />
-            <span className="menu-label">查看许可证</span>
+            <span className="menu-label">{t('menu.license')}</span>
           </button>
 
           <button
@@ -205,7 +207,7 @@ export function AppMenu({
             onClick={() => run(onOpenPrivacy)}
           >
             <ShieldCheck size={14} className="menu-ic" />
-            <span className="menu-label">本地隐私说明</span>
+            <span className="menu-label">{t('menu.privacy')}</span>
           </button>
 
           <button
@@ -215,7 +217,7 @@ export function AppMenu({
             onClick={() => run(onOpenAbout)}
           >
             <Info size={14} className="menu-ic" />
-            <span className="menu-label">关于</span>
+            <span className="menu-label">{t('menu.about')}</span>
           </button>
 
           <div className="menu-sep" role="separator" />
@@ -227,7 +229,7 @@ export function AppMenu({
             onClick={() => run(onForceExit)}
           >
             <Power size={14} className="menu-ic" />
-            <span className="menu-label">彻底退出程序</span>
+            <span className="menu-label">{t('menu.forceExit')}</span>
           </button>
         </div>
       )}

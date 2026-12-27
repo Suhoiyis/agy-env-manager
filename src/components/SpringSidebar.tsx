@@ -8,6 +8,7 @@ import {
   SidebarToggleIcon,
   useNavPlay,
 } from './NavIcons';
+import { useI18n } from '../i18n';
 
 export type NavTab = 'instances' | 'matrix' | 'conversations' | 'settings';
 
@@ -106,6 +107,7 @@ export function SpringSidebar({
   width,
   onWidthChange,
 }: SpringSidebarProps) {
+  const { t } = useI18n();
   const brandPlay = useNavPlay(380);
   const settingsPlay = useNavPlay(380);
   const indRef = useRef<HTMLDivElement | null>(null);
@@ -191,14 +193,14 @@ export function SpringSidebar({
   }
 
   return (
-    <aside className={`sidebar ${open ? '' : 'closed'}`} aria-label="侧边导航">
+    <aside className={`sidebar ${open ? '' : 'closed'}`} aria-label={t('nav.sidebarAria')}>
       <div className="side-top" data-tauri-drag-region>
         <button
           type="button"
           className="icon-btn side-toggle on"
           onClick={onToggleOpen}
-          title="收起侧栏"
-          aria-label="收起侧栏"
+          title={t('nav.collapseSidebar')}
+          aria-label={t('nav.collapseSidebar')}
         >
           <SidebarToggleIcon />
         </button>
@@ -210,7 +212,7 @@ export function SpringSidebar({
           <span className="brand-mark" data-tauri-drag-region>
             <BrandLayersIcon size={17} />
           </span>
-          <span data-tauri-drag-region>AGY 环境管理</span>
+          <span data-tauri-drag-region>{t('app.brandShort')}</span>
         </div>
       </div>
 
@@ -222,11 +224,11 @@ export function SpringSidebar({
             style={{ opacity: indVisible && isMainTab ? 1 : 0 }}
             aria-hidden="true"
           />
-          <span className="nav-gl">环境管理</span>
+          <span className="nav-gl">{t('nav.group')}</span>
           <SidebarNavRow
             active={activeTab === 'instances'}
             flightKey="instances"
-            label="实例"
+            label={t('nav.instances')}
             count={managedCount}
             icon={<InstancesNavIcon size={15} />}
             buttonRef={(el) => {
@@ -237,7 +239,7 @@ export function SpringSidebar({
           <SidebarNavRow
             active={activeTab === 'matrix'}
             flightKey="matrix"
-            label="资产"
+            label={t('nav.assets')}
             count={assetCount}
             icon={<MatrixNavIcon size={15} />}
             buttonRef={(el) => {
@@ -248,7 +250,7 @@ export function SpringSidebar({
           <SidebarNavRow
             active={activeTab === 'conversations'}
             flightKey="conversations"
-            label="会话"
+            label={t('nav.conversations')}
             count={conversationCount}
             icon={<ConversationsNavIcon size={15} />}
             buttonRef={(el) => {
@@ -269,14 +271,14 @@ export function SpringSidebar({
         >
           <span className="nav-flight-anchor" data-nav-flight="settings">
             <SettingsNavIcon size={15} />
-            <span>设置</span>
+            <span>{t('nav.settings')}</span>
           </span>
         </button>
 
         <div className="side-status" title={`WSL: ${wslLabel}`}>
           <i className={`pulse-dot ${wslHasError ? 'warn' : runningCount > 0 ? '' : 'idle'}`} />
           <span className="tabular">
-            {runningCount}/{managedCount} 运行 · {wslLabel}
+            {t('nav.status', { running: runningCount, total: managedCount, wsl: wslLabel })}
           </span>
         </div>
       </div>

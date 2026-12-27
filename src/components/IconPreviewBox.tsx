@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { IconMode } from '../types/models';
 import { previewInstanceIcon } from '../api/bridge';
+import { useI18n } from '../i18n';
 
 interface IconPreviewBoxProps {
   iconMode: IconMode;
@@ -9,6 +10,7 @@ interface IconPreviewBoxProps {
 }
 
 export function IconPreviewBox({ iconMode, iconPath, distro }: IconPreviewBoxProps) {
+  const { t } = useI18n();
   const [src, setSrc] = useState<string>('');
 
   useEffect(() => {
@@ -29,9 +31,9 @@ export function IconPreviewBox({ iconMode, iconPath, distro }: IconPreviewBoxPro
   }, [iconMode, iconPath, distro]);
 
   return (
-    <div className="icon-preview-box" title="窗口与快捷方式图标实时预览">
+    <div className="icon-preview-box" title={t('iconPreview.title')}>
       {src ? (
-        <img src={src} alt="图标预览" width={36} height={36} />
+        <img src={src} alt={t('iconPreview.alt')} width={36} height={36} />
       ) : (
         <span className="icon-preview-placeholder" />
       )}

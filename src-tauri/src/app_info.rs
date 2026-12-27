@@ -37,8 +37,13 @@ fn detect_os_info() -> String {
 }
 
 pub fn collect_app_meta_info(cfg: &AppConfig) -> AppMetaInfo {
+    let app_name = if cfg.language.resolve_is_english() {
+        "Antigravity WSL Env Manager"
+    } else {
+        APP_NAME
+    };
     AppMetaInfo {
-        app_name: APP_NAME.to_string(),
+        app_name: app_name.to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         git_commit: option_env!("AGY_GIT_COMMIT")
             .unwrap_or("unknown")

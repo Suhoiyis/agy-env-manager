@@ -19,6 +19,7 @@ import {
 import { SegmentedControl } from './SegmentedControl';
 import type { NavTab } from './SpringSidebar';
 import type { ThemePref } from './ThemeManager';
+import { useI18n } from '../i18n';
 
 interface TitleBarProps extends AppMenuProps {
   tab: NavTab;
@@ -46,6 +47,7 @@ export function TitleBar({
   onCycleTheme,
   ...menuProps
 }: TitleBarProps) {
+  const { t } = useI18n();
   const [maximized, setMaximized] = useState(false);
   const [focused, setFocused] = useState(() =>
     typeof document !== 'undefined' ? document.hasFocus() : true,
@@ -82,6 +84,12 @@ export function TitleBar({
   }, []);
 
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
+  const themeLabel =
+    theme === 'system'
+      ? t('theme.system')
+      : theme === 'dark'
+        ? t('theme.dark')
+        : t('theme.light');
 
   return (
     <header
@@ -99,8 +107,8 @@ export function TitleBar({
               type="button"
               className="icon-btn side-toggle"
               onClick={onExpandSidebar}
-              title="展开侧栏 (Ctrl+B)"
-              aria-label="展开侧栏"
+              title={t('nav.expandSidebarTip')}
+              aria-label={t('nav.expandSidebar')}
             >
               <SidebarToggleIcon />
             </button>
@@ -111,12 +119,12 @@ export function TitleBar({
               variant="header"
               value={tab}
               onChange={onSelectTab}
-              ariaLabel="主导航"
+              ariaLabel={t('nav.primaryAria')}
               options={[
-                { value: 'instances', label: '实例', flightKey: 'instances', icon: <InstancesNavIcon size={14} /> },
-                { value: 'matrix', label: '资产', flightKey: 'matrix', icon: <MatrixNavIcon size={14} /> },
-                { value: 'conversations', label: '会话', flightKey: 'conversations', icon: <ConversationsNavIcon size={14} /> },
-                { value: 'settings', label: '设置', flightKey: 'settings', icon: <SettingsNavIcon size={14} /> },
+                { value: 'instances', label: t('nav.instances'), flightKey: 'instances', icon: <InstancesNavIcon size={14} /> },
+                { value: 'matrix', label: t('nav.assets'), flightKey: 'matrix', icon: <MatrixNavIcon size={14} /> },
+                { value: 'conversations', label: t('nav.conversations'), flightKey: 'conversations', icon: <ConversationsNavIcon size={14} /> },
+                { value: 'settings', label: t('nav.settings'), flightKey: 'settings', icon: <SettingsNavIcon size={14} /> },
               ]}
             />
           </>
@@ -128,24 +136,24 @@ export function TitleBar({
           type="button"
           className="cmd-trigger"
           onClick={menuProps.onOpenCommandPalette}
-          title="搜索命令、实例或会话 (Ctrl+K)"
-          aria-label="搜索命令、实例或会话"
+          title={t('titlebar.searchTip')}
+          aria-label={t('titlebar.searchAria')}
         >
           <Search size={13} />
-          <span className="cmd-trigger-text">搜索命令、实例或会话…</span>
+          <span className="cmd-trigger-text">{t('titlebar.searchPlaceholder')}</span>
           <kbd className="cmd-trigger-kbd">Ctrl K</kbd>
         </button>
       </div>
 
       <div className="top-right" data-tauri-drag-region>
         <div className="top-actions">
-          {isPreviewMode && <span className="preview-pill">预览数据</span>}
+          {isPreviewMode && <span className="preview-pill">{t('titlebar.previewPill')}</span>}
           <button
             type="button"
             className={`icon-btn ${spinning ? 'spinning' : ''}`}
             onClick={onRefresh}
-            title="重新扫描实例与资产 (F5)"
-            aria-label="刷新"
+            title={t('titlebar.refreshTip')}
+            aria-label={t('common.refresh')}
           >
             <RefreshCw size={14} />
           </button>
@@ -153,8 +161,8 @@ export function TitleBar({
             type="button"
             className="icon-btn"
             onClick={onCycleTheme}
-            title={`外观：${theme === 'system' ? '跟随系统' : theme === 'dark' ? '深色' : '浅色'}（点击切换）`}
-            aria-label="切换主题"
+            title={t('titlebar.themeTip', { theme: themeLabel })}
+            aria-label={t('titlebar.themeAria')}
           >
             <ThemeIcon size={14} />
           </button>
@@ -163,13 +171,13 @@ export function TitleBar({
 
         <span className="win-sep" aria-hidden="true" />
 
-        <div className="win-controls" aria-label="窗口控制">
+        <div className="win-controls" aria-label={t('titlebar.winControlsAria')}>
           <button
             type="button"
             className="win-btn"
             onClick={() => void minimizeMainWindow()}
-            title="最小化"
-            aria-label="最小化"
+            title={t('titlebar.minimize')}
+            aria-label={t('titlebar.minimize')}
           >
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
               <path d="M0 5h10" stroke="currentColor" strokeWidth="1" />
@@ -179,8 +187,8 @@ export function TitleBar({
             type="button"
             className="win-btn"
             onClick={() => void toggleMaximizeMainWindow()}
-            title={maximized ? '向下还原' : '最大化'}
-            aria-label={maximized ? '向下还原' : '最大化'}
+            title={maximized ? t('titlebar.restore') : t('titlebar.maximize')}
+            aria-label={maximized ? t('titlebar.restore') : t('titlebar.maximize')}
           >
             {maximized ? (
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
@@ -197,8 +205,8 @@ export function TitleBar({
             type="button"
             className="win-btn close"
             onClick={() => void closeMainWindow()}
-            title="关闭"
-            aria-label="关闭"
+            title={t('titlebar.close')}
+            aria-label={t('titlebar.close')}
           >
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
               <path d="M0.5 0.5L9.5 9.5M9.5 0.5L0.5 9.5" stroke="currentColor" strokeWidth="1.05" />

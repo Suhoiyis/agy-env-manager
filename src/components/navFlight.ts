@@ -95,7 +95,7 @@ export function captureNavSnapshot(scope: 'sidebar' | 'header'): FlightSnapshot 
       width: rect.width,
       height: rect.height,
       iconSvgHtml: svg ? svg.outerHTML : '',
-      label: itemDef?.label ?? el.textContent?.trim() ?? '',
+      label: el.textContent?.trim() || itemDef?.label || '',
     };
   });
   return snap;
@@ -128,7 +128,7 @@ export function captureRestingNavSnapshot(scope: 'sidebar' | 'header'): FlightSn
       width: rect.width,
       height: rect.height,
       iconSvgHtml: svg ? svg.outerHTML : '',
-      label: itemDef?.label ?? el.textContent?.trim() ?? '',
+      label: el.textContent?.trim() || itemDef?.label || '',
     };
   });
   return snap;
@@ -188,7 +188,10 @@ export function launchNavFlight(params: {
     flyer.style.left = '0px';
     flyer.style.top = '0px';
     flyer.style.height = `${Math.round(toEntry.height)}px`;
-    flyer.innerHTML = `${toEntry.iconSvgHtml || fromEntry.iconSvgHtml}<span>${item.label}</span>`;
+    flyer.innerHTML = toEntry.iconSvgHtml || fromEntry.iconSvgHtml;
+    const labelEl = document.createElement('span');
+    labelEl.textContent = toEntry.label || fromEntry.label || item.label;
+    flyer.appendChild(labelEl);
     layer.appendChild(flyer);
 
     // Align vertically by center so sidebar rows and header pills feel locked on the same axis.

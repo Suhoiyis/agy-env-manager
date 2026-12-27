@@ -8,6 +8,7 @@ import type {
   GlobalInstancePrefs,
   GlobalPrefsState,
   InstanceViewItem,
+  LanguagePref,
   MountMode,
 } from '../types/models';
 import {
@@ -20,13 +21,16 @@ import {
 } from '../api/bridge';
 import { SegmentedControl } from '../components/SegmentedControl';
 import type { ThemePref } from '../components/ThemeManager';
+import { useI18n } from '../i18n';
 
 interface SettingsViewProps {
   config: AppConfig;
   managedInstances: InstanceViewItem[];
   globalPrefsState: GlobalPrefsState | null;
+  language: LanguagePref;
   theme: ThemePref;
   reduceMotion: boolean;
+  onLanguageChange: (next: LanguagePref) => void;
   onThemeChange: (next: ThemePref) => void;
   onReduceMotionChange: (next: boolean) => void;
   onSaveGlobalPrefs: (prefs: GlobalInstancePrefs) => Promise<void>;
@@ -51,8 +55,10 @@ export function SettingsView({
   config,
   managedInstances,
   globalPrefsState,
+  language,
   theme,
   reduceMotion,
+  onLanguageChange,
   onThemeChange,
   onReduceMotionChange,
   onSaveGlobalPrefs,
@@ -62,6 +68,7 @@ export function SettingsView({
   onExitManager,
   onNotify,
 }: SettingsViewProps) {
+  const { t } = useI18n();
   const [antigravityExe, setAntigravityExe] = useState(config.antigravityExe);
   const [profilesRoot, setProfilesRoot] = useState(config.profilesRoot);
   const [libraryRoot, setLibraryRoot] = useState(config.libraryRoot);
@@ -106,7 +113,7 @@ export function SettingsView({
     try {
       const next = await setAutostartEnabled(!autostart);
       setAutostart(next);
-      onNotify?.(next ? '已开启开机自动启动（静默驻留托盘）' : '已关闭开机自动启动', 'info');
+      onNotify?.(next ? t('settings.autostartEnabled') : t('settings.autostartDisabled'), 'info');
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -115,7 +122,7 @@ export function SettingsView({
   }
 
   const globalPrefs = globalPrefsState?.prefs ?? config.globalInstancePrefs ?? DEFAULT_GLOBAL_PREFS;
-  const resolvedPrimaryName = globalPrefsState?.resolvedPrimaryName || '未指定';
+  const resolvedPrimaryName = globalPrefsState?.resolvedPrimaryName || t('settings.primaryUnset');
 
   async function applyGlobalPatch(patch: Partial<GlobalInstancePrefs>) {
     setSyncingGlobal(true);
@@ -188,7 +195,7 @@ export function SettingsView({
     const file = await pickSaveFile(
       `agy-env-backup.${ext}`,
       ext,
-      includeAssets ? '配置与总库备份 (ZIP)' : '配置文件 (JSON)',
+      includeAssets ? t('settings.exportZipFilter') : t('settings.exportJsonFilter'),
     );
     if (file) {
       await onExportBundle(file, includeAssets);
@@ -205,24 +212,25 @@ export function SettingsView({
   return (
     <main className="view">
       <div className="section-head">
-        <h2>外观</h2>
+        <h2>{t('settings.appearance')}</h2>
       </div>
       <div className="list">
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">主题外观</div>
-              <div className="pref-sub">跟随系统自动切换浅色或深色</div>
+              <div className="pref-name">{t('settings.language')}</div>
+              <div className="pref-sub">{t('settings.languageSub')}</div>
             </div>
             <div className="pref-ctl">
-              <SegmentedControl
+              <SegmentedControl<LanguagePref>
                 variant="compact"
-                value={theme}
-                onChange={onThemeChange}
+                value={language}
+                onChange={onLanguageChange}
+                ariaLabel={t('settings.language')}
                 options={[
-                  { value: 'system', label: '跟随系统' },
-                  { value: 'light', label: '浅色' },
-                  { value: 'dark', label: '深色' },
+                  { value: 'system', label: t('settings.languageSystem') },
+                  { value: 'zh-CN', label: '简体中文' },
+                  { value: 'en-US', label: 'English' },
                 ]}
               />
             </div>
@@ -231,8 +239,28 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">减弱动效</div>
-              <div className="pref-sub">关闭滑块弹簧、图标微动效和页面过渡</div>
+              <div className="pref-name">{t('settings.theme')}</div>
+              <div className="pref-sub">{t('settings.themeSub')}</div>
+            </div>
+            <div className="pref-ctl">
+              <SegmentedControl
+                variant="compact"
+                value={theme}
+                onChange={onThemeChange}
+                options={[
+                  { value: 'system', label: t('theme.system') },
+                  { value: 'light', label: t('theme.light') },
+                  { value: 'dark', label: t('theme.dark') },
+                ]}
+              />
+            </div>
+          </div>
+        </div>
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">{t('settings.reduceMotion')}</div>
+              <div className="pref-sub">{t('settings.reduceMotionSub')}</div>
             </div>
             <div className="pref-ctl">
               <SegmentedControl
@@ -240,8 +268,8 @@ export function SettingsView({
                 value={reduceMotion ? 'on' : 'off'}
                 onChange={(v) => onReduceMotionChange(v === 'on')}
                 options={[
-                  { value: 'off', label: '关' },
-                  { value: 'on', label: '开' },
+                  { value: 'off', label: t('common.off') },
+                  { value: 'on', label: t('common.on') },
                 ]}
               />
             </div>
@@ -250,7 +278,7 @@ export function SettingsView({
       </div>
 
       <div className="section-head">
-        <h2>路径与运行策略</h2>
+        <h2>{t('settings.pathsAndPolicy')}</h2>
       </div>
       <div className="list">
         <div className="list-item">
@@ -268,7 +296,7 @@ export function SettingsView({
                 <button
                   type="button"
                   className="browse-btn"
-                  title="选择可执行文件"
+                  title={t('settings.pickExeTip')}
                   onClick={async () => {
                     const p = await pickExecutable(antigravityExe);
                     if (p) setAntigravityExe(p);
@@ -283,7 +311,7 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">Profiles 根目录</div>
+              <div className="pref-name">{t('settings.profilesRoot')}</div>
             </div>
             <div className="pref-ctl">
               <div className="inline-path">
@@ -295,7 +323,7 @@ export function SettingsView({
                 <button
                   type="button"
                   className="browse-btn"
-                  title="浏览目录"
+                  title={t('common.browseDir')}
                   onClick={async () => {
                     const p = await pickDirectory(profilesRoot);
                     if (p) setProfilesRoot(p);
@@ -310,8 +338,8 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">独立资产总库</div>
-              <div className="pref-sub">存放跨环境复用的 Skills 与插件副本</div>
+              <div className="pref-name">{t('settings.libraryRoot')}</div>
+              <div className="pref-sub">{t('settings.libraryRootSub')}</div>
             </div>
             <div className="pref-ctl">
               <div className="inline-path">
@@ -323,7 +351,7 @@ export function SettingsView({
                 <button
                   type="button"
                   className="browse-btn"
-                  title="浏览目录"
+                  title={t('common.browseDir')}
                   onClick={async () => {
                     const p = await pickDirectory(libraryRoot);
                     if (p) setLibraryRoot(p);
@@ -338,8 +366,8 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">WSL Skill 默认挂载</div>
-              <div className="pref-sub">单目录软链可一处修改多处生效</div>
+              <div className="pref-name">{t('settings.defaultWslMount')}</div>
+              <div className="pref-sub">{t('settings.defaultWslMountSub')}</div>
             </div>
             <div className="pref-ctl">
               <SegmentedControl
@@ -347,8 +375,8 @@ export function SettingsView({
                 value={defaultWslMountMode}
                 onChange={setDefaultWslMountMode}
                 options={[
-                  { value: 'symlink', label: '软链' },
-                  { value: 'copy', label: '实体复制' },
+                  { value: 'symlink', label: t('common.symlink') },
+                  { value: 'copy', label: t('matrix.mountCopyFull') },
                 ]}
               />
             </div>
@@ -357,8 +385,8 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">进程对账间隔</div>
-              <div className="pref-sub">wsl_state.json 变更仍由文件监听实时触发</div>
+              <div className="pref-name">{t('settings.pollInterval')}</div>
+              <div className="pref-sub">{t('settings.pollIntervalSub')}</div>
             </div>
             <div className="pref-ctl">
               <input
@@ -370,15 +398,15 @@ export function SettingsView({
                 value={pollIntervalSeconds}
                 onChange={(e) => setPollIntervalSeconds(Number(e.target.value))}
               />
-              <span className="hint-line">秒</span>
+              <span className="hint-line">{t('settings.seconds')}</span>
             </div>
           </div>
         </div>
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">任务栏拆分为独立分组</div>
-              <div className="pref-sub">开启后不同实例在任务栏各自独立成组、不再叠在一起；每个实例的图标样式（原版 / 自动角标 / 自定义）可在实例详情中单独选择</div>
+              <div className="pref-name">{t('settings.separateTaskbar')}</div>
+              <div className="pref-sub">{t('settings.separateTaskbarSub')}</div>
             </div>
             <div className="pref-ctl">
               <button
@@ -396,8 +424,8 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">开机自动启动（静默驻留托盘）</div>
-              <div className="pref-sub">登录 Windows 后自动在后台启动并收进托盘，确保任务栏分组、图标角标与环境追踪持续生效</div>
+              <div className="pref-name">{t('settings.autostart')}</div>
+              <div className="pref-sub">{t('settings.autostartSub')}</div>
             </div>
             <div className="pref-ctl">
               <button
@@ -416,24 +444,22 @@ export function SettingsView({
       </div>
 
       <div className="section-head">
-        <h2>Antigravity 全局统一设置</h2>
+        <h2>{t('settings.globalPrefsTitle')}</h2>
         <button
           type="button"
           className="pill-btn ring sm"
           disabled={syncingGlobal || managedInstances.length === 0}
           onClick={() => void applyGlobalPatch({})}
         >
-          {syncingGlobal ? '同步中…' : '立即对齐全部'}
+          {syncingGlobal ? t('common.syncing') : t('settings.alignAll')}
         </button>
       </div>
       <div className="list">
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">基准主实例</div>
-              <div className="pref-sub">
-                用于「仅主实例自动更新」及新建实例的默认设置模板源
-              </div>
+              <div className="pref-name">{t('settings.primaryInstance')}</div>
+              <div className="pref-sub">{t('settings.primaryInstanceSub')}</div>
             </div>
             <div className="pref-ctl">
               <select
@@ -444,7 +470,7 @@ export function SettingsView({
                 onChange={(e) => void applyGlobalPatch({ primaryInstanceId: e.target.value })}
               >
                 <option value="">
-                  自动（优先 Windows，当前：{resolvedPrimaryName}）
+                  {t('settings.primaryAutoOption', { name: resolvedPrimaryName })}
                 </option>
                 {managedInstances.map((item) => (
                   <option key={item.profile.id} value={item.profile.id}>
@@ -459,10 +485,8 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">防止休眠</div>
-              <div className="pref-sub">
-                统一写入各实例 app_storage.json 的 keepComputerAwake；修改后立即同步全部实例
-              </div>
+              <div className="pref-name">{t('settings.keepAwake')}</div>
+              <div className="pref-sub">{t('settings.keepAwakeSub')}</div>
             </div>
             <div className="pref-ctl">
               <button
@@ -483,10 +507,8 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">保留在菜单栏 / 托盘中</div>
-              <div className="pref-sub">
-                统一写入 runInBackground；关闭窗口后实例继续后台运行，运行中实例重启后生效
-              </div>
+              <div className="pref-name">{t('settings.runInBg')}</div>
+              <div className="pref-sub">{t('settings.runInBgSub')}</div>
             </div>
             <div className="pref-ctl">
               <button
@@ -507,10 +529,8 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">系统通知提醒</div>
-              <div className="pref-sub">
-                统一写入各实例 config.json 的 enableNotificationsForSpecialEvents，避免遗漏消息
-              </div>
+              <div className="pref-name">{t('settings.notifications')}</div>
+              <div className="pref-sub">{t('settings.notificationsSub')}</div>
             </div>
             <div className="pref-ctl">
               <button
@@ -531,10 +551,8 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">事件提示音</div>
-              <div className="pref-sub">
-                统一写入各实例 config.json 的 enableSoundsForSpecialEvents
-              </div>
+              <div className="pref-name">{t('settings.sounds')}</div>
+              <div className="pref-sub">{t('settings.soundsSub')}</div>
             </div>
             <div className="pref-ctl">
               <button
@@ -555,10 +573,8 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">自动检查更新</div>
-              <div className="pref-sub">
-                所有实例共享同一安装目录与下载缓存，建议仅由基准主实例负责自动更新
-              </div>
+              <div className="pref-name">{t('settings.autoUpdate')}</div>
+              <div className="pref-sub">{t('settings.autoUpdateSub')}</div>
             </div>
             <div className="pref-ctl">
               <SegmentedControl<AutoUpdatePolicy>
@@ -570,9 +586,9 @@ export function SettingsView({
                   }
                 }}
                 options={[
-                  { value: 'primary-only', label: '仅主实例' },
-                  { value: 'all-on', label: '全部开启' },
-                  { value: 'all-off', label: '全部关闭' },
+                  { value: 'primary-only', label: t('settings.autoUpdatePrimary') },
+                  { value: 'all-on', label: t('settings.autoUpdateAllOn') },
+                  { value: 'all-off', label: t('settings.autoUpdateAllOff') },
                 ]}
               />
             </div>
@@ -581,14 +597,14 @@ export function SettingsView({
       </div>
 
       <div className="section-head">
-        <h2>多开默认隔离项</h2>
+        <h2>{t('settings.defaultIsolationTitle')}</h2>
       </div>
       <div className="list">
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">插件与 Skills 配置（.gemini/config）</div>
-              <div className="pref-sub">隔离插件列表、Skills 挂载与 config.json，各实例互不影响</div>
+              <div className="pref-name">{t('settings.isoConfig')}</div>
+              <div className="pref-sub">{t('settings.isoConfigSub')}</div>
             </div>
             <div className="pref-ctl">
               <button
@@ -606,8 +622,8 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">会话记录与产物（.gemini/antigravity）</div>
-              <div className="pref-sub">隔离历史对话、brain 产物与插件数据；关闭则同环境多开共享会话</div>
+              <div className="pref-name">{t('settings.isoConv')}</div>
+              <div className="pref-sub">{t('settings.isoConvSub')}</div>
             </div>
             <div className="pref-ctl">
               <button
@@ -625,8 +641,8 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">Windows 用户目录（USERPROFILE）</div>
-              <div className="pref-sub">仅本地 Windows 全隔离时生效，使 Electron 主进程目录一并隔离；关闭可保留终端 %USERPROFILE%</div>
+              <div className="pref-name">{t('settings.isoUserProfile')}</div>
+              <div className="pref-sub">{t('settings.isoUserProfileSub')}</div>
             </div>
             <div className="pref-ctl">
               <button
@@ -644,14 +660,14 @@ export function SettingsView({
       </div>
 
       <div className="section-head">
-        <h2>备份与迁移</h2>
+        <h2>{t('settings.backupTitle')}</h2>
       </div>
       <div className="list">
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">打包总库实体文件</div>
-              <div className="pref-sub">导出为 ZIP，包含本地 Skills 与插件副本</div>
+              <div className="pref-name">{t('settings.includeAssets')}</div>
+              <div className="pref-sub">{t('settings.includeAssetsSub')}</div>
             </div>
             <div className="pref-ctl">
               <button
@@ -669,15 +685,15 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">跨环境配置包</div>
-              <div className="pref-sub">包含实例列表与资产开关状态</div>
+              <div className="pref-name">{t('settings.bundleRow')}</div>
+              <div className="pref-sub">{t('settings.bundleRowSub')}</div>
             </div>
             <div className="pref-ctl">
               <button type="button" className="pill-btn ring sm" onClick={() => void handleImport()}>
-                导入备份
+                {t('settings.importBtn')}
               </button>
               <button type="button" className="pill-btn ring sm" onClick={() => void handleExport()}>
-                导出备份
+                {t('settings.exportBtn')}
               </button>
             </div>
           </div>
@@ -685,16 +701,14 @@ export function SettingsView({
       </div>
 
       <div className="section-head">
-        <h2>管理器</h2>
+        <h2>{t('settings.managerTitle')}</h2>
       </div>
       <div className="list">
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">关闭窗口时的行为</div>
-              <div className="pref-sub">
-                点击右上角「×」或按 Alt+F4 时的默认动作；直接退出时托盘图标会一并移除
-              </div>
+              <div className="pref-name">{t('settings.closeBehavior')}</div>
+              <div className="pref-sub">{t('settings.closeBehaviorSub')}</div>
             </div>
             <div className="pref-ctl">
               <SegmentedControl<CloseBehavior>
@@ -704,9 +718,9 @@ export function SettingsView({
                   void onSaveSettings({ closeBehavior: next });
                 }}
                 options={[
-                  { value: 'ask', label: '每次询问' },
-                  { value: 'minimize-to-tray', label: '最小化到托盘' },
-                  { value: 'exit', label: '直接退出' },
+                  { value: 'ask', label: t('settings.closeAsk') },
+                  { value: 'minimize-to-tray', label: t('settings.closeMinimize') },
+                  { value: 'exit', label: t('settings.closeExit') },
                 ]}
               />
             </div>
@@ -715,12 +729,12 @@ export function SettingsView({
         <div className="list-item">
           <div className="pref-row">
             <div className="pref-who">
-              <div className="pref-name">退出接管</div>
-              <div className="pref-sub">关闭管理器进程，已运行的 Antigravity 实例不受影响</div>
+              <div className="pref-name">{t('settings.exitManager')}</div>
+              <div className="pref-sub">{t('settings.exitManagerSub')}</div>
             </div>
             <div className="pref-ctl">
               <button type="button" className="pill-btn danger sm" onClick={() => void onExitManager()}>
-                退出接管
+                {t('settings.exitManager')}
               </button>
             </div>
           </div>
@@ -729,10 +743,10 @@ export function SettingsView({
 
       {isDirty && (
         <div className="save-bar" role="status">
-          <span className="save-bar-note">有未保存的设置更改</span>
+          <span className="save-bar-note">{t('settings.unsavedBar')}</span>
           <div style={{ display: 'flex', gap: 6 }}>
             <button type="button" className="pill-btn sm" onClick={handleDiscard}>
-              还原
+              {t('common.discard')}
             </button>
             <button
               type="button"
@@ -740,7 +754,7 @@ export function SettingsView({
               onClick={() => void handleSave()}
               disabled={saving}
             >
-              {saving ? '保存中…' : '保存更改'}
+              {saving ? t('common.saving') : t('common.saveChanges')}
             </button>
           </div>
         </div>

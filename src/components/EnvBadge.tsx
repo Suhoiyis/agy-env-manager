@@ -1,14 +1,17 @@
+import { useI18n } from '../i18n';
+
 interface EnvBadgeProps {
   distro: string;
   isolated?: boolean;
 }
 
 export function EnvBadge({ distro, isolated }: EnvBadgeProps) {
+  const { t } = useI18n();
   if (isolated) {
     return (
       <span className="env-chip iso">
         <i />
-        {distro ? `${distro} (独立)` : 'Windows (独立)'}
+        {t('common.isolatedSuffix', { env: distro || t('common.windows') })}
       </span>
     );
   }

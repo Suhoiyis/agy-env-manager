@@ -848,42 +848,54 @@ fn open_path_in_explorer(path: String) -> Result<(), String> {
 
 #[tauri::command]
 fn update_settings(
+    app: AppHandle,
     state: State<'_, AppState>,
     patch: AppSettingsPatch,
 ) -> Result<AppConfig, String> {
-    let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
-    if let Some(v) = patch.antigravity_exe {
-        cfg.antigravity_exe = v;
+    let (updated, language_changed) = {
+        let mut cfg = state.config.lock().map_err(|e| e.to_string())?;
+        let mut language_changed = false;
+        if let Some(v) = patch.antigravity_exe {
+            cfg.antigravity_exe = v;
+        }
+        if let Some(v) = patch.profiles_root {
+            cfg.profiles_root = v;
+        }
+        if let Some(v) = patch.library_root {
+            cfg.library_root = v;
+        }
+        if let Some(v) = patch.default_wsl_mount_mode {
+            cfg.default_wsl_mount_mode = v;
+        }
+        if let Some(v) = patch.poll_interval_seconds {
+            cfg.poll_interval_seconds = v.max(1);
+        }
+        if let Some(v) = patch.default_isolate_config {
+            cfg.default_isolate_config = v;
+        }
+        if let Some(v) = patch.default_isolate_conversations {
+            cfg.default_isolate_conversations = v;
+        }
+        if let Some(v) = patch.default_isolate_user_profile {
+            cfg.default_isolate_user_profile = v;
+        }
+        if let Some(v) = patch.separate_taskbar_icons {
+            cfg.separate_taskbar_icons = v;
+        }
+        if let Some(v) = patch.close_behavior {
+            cfg.close_behavior = v;
+        }
+        if let Some(v) = patch.language {
+            cfg.language = v;
+            language_changed = true;
+        }
+        save_app_config(&cfg)?;
+        (cfg.clone(), language_changed)
+    };
+    if language_changed {
+        tray::apply_window_and_tray_locale(&app);
     }
-    if let Some(v) = patch.profiles_root {
-        cfg.profiles_root = v;
-    }
-    if let Some(v) = patch.library_root {
-        cfg.library_root = v;
-    }
-    if let Some(v) = patch.default_wsl_mount_mode {
-        cfg.default_wsl_mount_mode = v;
-    }
-    if let Some(v) = patch.poll_interval_seconds {
-        cfg.poll_interval_seconds = v.max(1);
-    }
-    if let Some(v) = patch.default_isolate_config {
-        cfg.default_isolate_config = v;
-    }
-    if let Some(v) = patch.default_isolate_conversations {
-        cfg.default_isolate_conversations = v;
-    }
-    if let Some(v) = patch.default_isolate_user_profile {
-        cfg.default_isolate_user_profile = v;
-    }
-    if let Some(v) = patch.separate_taskbar_icons {
-        cfg.separate_taskbar_icons = v;
-    }
-    if let Some(v) = patch.close_behavior {
-        cfg.close_behavior = v;
-    }
-    save_app_config(&cfg)?;
-    Ok(cfg.clone())
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -1252,6 +1264,7 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             tray::setup_tray(&handle)?;
+            tray::apply_window_and_tray_locale(&handle);
             if start_minimized {
                 if let Some(w) = handle.get_webview_window("main") {
                     let _ = w.hide();

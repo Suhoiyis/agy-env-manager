@@ -64,6 +64,8 @@ export type AssetOrigin = 'library' | 'external' | 'auto-sync';
 export type MountMode = 'symlink' | 'copy';
 export type AutoUpdatePolicy = 'primary-only' | 'all-on' | 'all-off';
 export type CloseBehavior = 'ask' | 'minimize-to-tray' | 'exit';
+export type LanguagePref = 'system' | 'zh-CN' | 'en-US';
+export type Locale = 'zh-CN' | 'en-US';
 
 export interface AppMetaInfo {
   appName: string;
@@ -204,6 +206,7 @@ export interface AppConfig {
   globalInstancePrefs?: GlobalInstancePrefs;
   separateTaskbarIcons?: boolean;
   closeBehavior?: CloseBehavior;
+  language?: LanguagePref;
   dismissedGuardWarnings?: string[];
   instances: InstanceProfile[];
 }
@@ -219,6 +222,7 @@ export interface AppSettingsPatch {
   defaultIsolateUserProfile?: boolean;
   separateTaskbarIcons?: boolean;
   closeBehavior?: CloseBehavior;
+  language?: LanguagePref;
 }
 
 export interface InstancesSnapshot {

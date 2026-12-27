@@ -390,6 +390,7 @@ export function createInitialMockStore(): MockStore {
       },
       separateTaskbarIcons: true,
       closeBehavior: 'ask',
+      language: 'system',
       dismissedGuardWarnings: [],
       instances: [archProfile, ubuntuProfile],
     },

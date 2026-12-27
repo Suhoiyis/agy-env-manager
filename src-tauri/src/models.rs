@@ -266,6 +266,47 @@ pub enum CloseBehavior {
     Exit,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum LanguagePref {
+    #[default]
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+    #[serde(rename = "en-US")]
+    EnUs,
+}
+
+impl LanguagePref {
+    pub fn resolve_is_english(&self) -> bool {
+        match self {
+            LanguagePref::ZhCn => false,
+            LanguagePref::EnUs => true,
+            LanguagePref::System => system_locale_is_english(),
+        }
+    }
+}
+
+fn system_locale_is_english() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserDefaultUILanguage() -> u16;
+        }
+        let lang_id = unsafe { GetUserDefaultUILanguage() };
+        // Primary language ID 0x04 is LANG_CHINESE
+        (lang_id & 0x03ff) != 0x04
+    }
+    #[cfg(not(windows))]
+    {
+        let raw = std::env::var("LC_ALL")
+            .or_else(|_| std::env::var("LANG"))
+            .unwrap_or_else(|_| "zh-CN".to_string());
+        !raw.to_lowercase().starts_with("zh")
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppMetaInfo {
@@ -341,6 +382,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub close_behavior: CloseBehavior,
     #[serde(default)]
+    pub language: LanguagePref,
+    #[serde(default)]
     pub dismissed_guard_warnings: Vec<String>,
     pub instances: Vec<InstanceProfile>,
 }
@@ -358,6 +401,7 @@ pub struct AppSettingsPatch {
     pub default_isolate_user_profile: Option<bool>,
     pub separate_taskbar_icons: Option<bool>,
     pub close_behavior: Option<CloseBehavior>,
+    pub language: Option<LanguagePref>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -644,4 +688,41 @@ pub struct ExportBundleData {
     pub exported_at: String,
     pub config: AppConfig,
     pub library_manifest: LibraryManifest,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_pref_serde_roundtrip() {
+        assert_eq!(serde_json::to_string(&LanguagePref::System).unwrap(), r#""system""#);
+        assert_eq!(serde_json::to_string(&LanguagePref::ZhCn).unwrap(), r#""zh-CN""#);
+        assert_eq!(serde_json::to_string(&LanguagePref::EnUs).unwrap(), r#""en-US""#);
+
+        assert_eq!(serde_json::from_str::<LanguagePref>(r#""system""#).unwrap(), LanguagePref::System);
+        assert_eq!(serde_json::from_str::<LanguagePref>(r#""zh-CN""#).unwrap(), LanguagePref::ZhCn);
+        assert_eq!(serde_json::from_str::<LanguagePref>(r#""en-US""#).unwrap(), LanguagePref::EnUs);
+    }
+
+    #[test]
+    fn language_pref_defaults_to_system_when_missing() {
+        let raw = r#"{
+            "schemaVersion": 1,
+            "antigravityExe": "",
+            "profilesRoot": "",
+            "libraryRoot": "",
+            "defaultWslMountMode": "symlink",
+            "pollIntervalSeconds": 3,
+            "instances": []
+        }"#;
+        let cfg: AppConfig = serde_json::from_str(raw).unwrap();
+        assert_eq!(cfg.language, LanguagePref::System);
+    }
+
+    #[test]
+    fn language_pref_resolve_explicit_values() {
+        assert!(!LanguagePref::ZhCn.resolve_is_english());
+        assert!(LanguagePref::EnUs.resolve_is_english());
+    }
 }

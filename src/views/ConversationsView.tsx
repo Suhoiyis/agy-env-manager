@@ -4,6 +4,7 @@ import type { ConversationDetail, ConversationSummary } from '../types/models';
 import { pickSaveFile } from '../api/bridge';
 import { EnvBadge } from '../components/EnvBadge';
 import { SegmentedControl } from '../components/SegmentedControl';
+import { useI18n } from '../i18n';
 
 export interface ConversationEnvTab {
   key: string;
@@ -51,6 +52,7 @@ export function ConversationsView({
   onOpenFolder,
   onExportMd,
 }: ConversationsViewProps) {
+  const { t } = useI18n();
   const [detailTab, setDetailTab] = useState<'messages' | 'artifacts'>('messages');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [stuck, setStuck] = useState(false);
@@ -79,17 +81,17 @@ export function ConversationsView({
         : grouped.map((g) => ({ key: g.envKey, label: g.envLabel, count: g.items.length }));
     const total = source.reduce((acc, item) => acc + item.count, 0);
     return [
-      { value: 'all', label: '全部', count: total },
+      { value: 'all', label: t('common.all'), count: total },
       ...source.map((item) => ({ value: item.key, label: item.label, count: item.count })),
     ];
-  }, [envTabs, grouped]);
+  }, [envTabs, grouped, t]);
 
   async function handleExport() {
     if (!selectedDetail) return;
     const target = await pickSaveFile(
       `${selectedDetail.summary.id.slice(0, 8)}.md`,
       'md',
-      'Markdown 文档',
+      t('conv.exportFilterName'),
     );
     if (target) {
       await onExportMd(selectedDetail.summary.envKey, selectedDetail.summary.id, target);
@@ -104,7 +106,7 @@ export function ConversationsView({
             value={envFilter}
             onChange={onEnvFilterChange}
             options={envOptions}
-            ariaLabel="按环境筛选会话"
+            ariaLabel={t('conv.filterAria')}
           />
         </div>
         <div className="view-bar-right">
@@ -112,7 +114,7 @@ export function ConversationsView({
             <Search size={13} />
             <input
               type="search"
-              placeholder="搜索标题、摘要或 ID"
+              placeholder={t('conv.searchPlaceholder')}
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
             />
@@ -121,14 +123,14 @@ export function ConversationsView({
       </div>
 
       <div className="section-head">
-        <h2>跨环境会话（只读快照）</h2>
+        <h2>{t('conv.sectionTitle')}</h2>
         <span className="note">{conversations.length}</span>
       </div>
 
       <div className={`conv-split ${selectedDetail ? 'has-detail' : ''}`}>
         <div className="list">
           {grouped.length === 0 ? (
-            <div className="empty-state">当前筛选条件下没有会话记录。</div>
+            <div className="empty-state">{t('conv.empty')}</div>
           ) : (
             grouped.map((group) => {
               const isOpen = !collapsed[group.envKey];
@@ -165,11 +167,11 @@ export function ConversationsView({
                           >
                             <div className="conv-row-body">
                               <span className="conv-row-title">{item.title || item.id}</span>
-                              <span className="conv-row-sub">{item.summary || '暂无摘要'}</span>
+                              <span className="conv-row-sub">{item.summary || t('conv.noSummary')}</span>
                             </div>
                             <div className="conv-row-meta">
                               <span>{formatShortTime(item.updatedAt)}</span>
-                              <span>{item.messageCount} 条</span>
+                              <span>{t('conv.msgCount', { count: item.messageCount })}</span>
                             </div>
                           </button>
                         );
@@ -183,7 +185,7 @@ export function ConversationsView({
         </div>
 
         {selectedDetail && (
-          <section className="conv-sheet" aria-label="会话详情">
+          <section className="conv-sheet" aria-label={t('conv.detailAria')}>
             <div className="conv-sheet-head">
               <div className="conv-sheet-top">
                 <div style={{ minWidth: 0 }}>
@@ -197,7 +199,7 @@ export function ConversationsView({
                       {formatBytes(selectedDetail.summary.sizeBytes)}
                     </span>
                     {selectedDetail.summary.source === 'brain-fallback' && (
-                      <span className="origin-chip external">目录兜底</span>
+                      <span className="origin-chip external">{t('conv.fallbackChip')}</span>
                     )}
                   </div>
                 </div>
@@ -205,8 +207,8 @@ export function ConversationsView({
                   type="button"
                   className="icon-btn"
                   onClick={onClearSelection}
-                  title="关闭预览"
-                  aria-label="关闭预览"
+                  title={t('conv.closePreview')}
+                  aria-label={t('conv.closePreview')}
                 >
                   <X size={15} />
                 </button>
@@ -218,8 +220,8 @@ export function ConversationsView({
                   value={detailTab}
                   onChange={setDetailTab}
                   options={[
-                    { value: 'messages', label: '对话记录', count: selectedDetail.messages.length },
-                    { value: 'artifacts', label: '产物', count: selectedDetail.artifacts.length },
+                    { value: 'messages', label: t('conv.tabMessages'), count: selectedDetail.messages.length },
+                    { value: 'artifacts', label: t('conv.tabArtifacts'), count: selectedDetail.artifacts.length },
                   ]}
                 />
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -228,17 +230,17 @@ export function ConversationsView({
                     className="text-btn"
                     onClick={() => void onCopyId(selectedDetail.summary.id)}
                   >
-                    <Copy size={13} /> ID
+                    <Copy size={13} /> {t('conv.btnId')}
                   </button>
                   <button
                     type="button"
                     className="text-btn"
                     onClick={() => void onOpenFolder(selectedDetail.summary.brainDir)}
                   >
-                    <FolderOpen size={13} /> 目录
+                    <FolderOpen size={13} /> {t('conv.btnDir')}
                   </button>
                   <button type="button" className="text-btn" onClick={() => void handleExport()}>
-                    <Download size={13} /> 导出
+                    <Download size={13} /> {t('conv.btnExport')}
                   </button>
                 </div>
               </div>
@@ -247,7 +249,7 @@ export function ConversationsView({
             <div className="conv-sheet-body">
               {detailTab === 'messages' ? (
                 selectedDetail.messages.length === 0 ? (
-                  <div className="empty-state">未读取到 transcript.jsonl 对话记录。</div>
+                  <div className="empty-state">{t('conv.emptyMessages')}</div>
                 ) : (
                   selectedDetail.messages.map((msg) => (
                     <div
@@ -255,14 +257,14 @@ export function ConversationsView({
                       key={msg.index}
                     >
                       <div className="talk-meta">
-                        <span>{msg.role === 'user' ? '你' : msg.role}</span>
+                        <span>{msg.role === 'user' ? t('conv.roleUser') : msg.role}</span>
                         <span>{formatShortTime(msg.timestamp)}</span>
                       </div>
                       <div className="talk-bubble">
                         {msg.content}
                         {msg.truncated && (
                           <div className="hint-line" style={{ marginTop: 6 }}>
-                            内容过长已截断，可打开原目录查看完整记录。
+                            {t('conv.truncated')}
                           </div>
                         )}
                       </div>
@@ -270,7 +272,7 @@ export function ConversationsView({
                   ))
                 )
               ) : selectedDetail.artifacts.length === 0 ? (
-                <div className="empty-state">该会话暂无 Markdown 产物。</div>
+                <div className="empty-state">{t('conv.emptyArtifacts')}</div>
               ) : (
                 selectedDetail.artifacts.map((art) => (
                   <div className="artifact-item" key={art.path}>

@@ -1,4 +1,5 @@
 import { AlertTriangle, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 interface ConfirmActionModalProps {
   title: string;
@@ -14,11 +15,13 @@ export function ConfirmActionModal({
   title,
   description,
   details,
-  confirmLabel = '确认执行',
+  confirmLabel,
   danger = false,
   onConfirm,
   onCancel,
 }: ConfirmActionModalProps) {
+  const { t } = useI18n();
+  const label = confirmLabel ?? t('common.confirmExecute');
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={onCancel}>
       <div className="modal-panel" style={{ width: 'min(440px, 100%)' }} onClick={(e) => e.stopPropagation()}>
@@ -27,7 +30,7 @@ export function ConfirmActionModal({
             {danger && <AlertTriangle size={15} style={{ color: 'var(--red)' }} />}
             <span>{title}</span>
           </h3>
-          <button type="button" className="icon-btn" onClick={onCancel} aria-label="关闭">
+          <button type="button" className="icon-btn" onClick={onCancel} aria-label={t('common.close')}>
             <X size={15} />
           </button>
         </div>
@@ -43,14 +46,14 @@ export function ConfirmActionModal({
         </div>
         <div className="modal-footer">
           <button type="button" className="pill-btn" onClick={onCancel}>
-            取消
+            {t('common.cancel')}
           </button>
           <button
             type="button"
             className={`pill-btn ${danger ? 'danger' : 'primary'}`}
             onClick={onConfirm}
           >
-            {confirmLabel}
+            {label}
           </button>
         </div>
       </div>

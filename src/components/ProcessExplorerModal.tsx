@@ -3,6 +3,7 @@ import { ChevronRight, RefreshCw, Square, X } from 'lucide-react';
 import { getProcessExplorer } from '../api/bridge';
 import type { ProcessExplorerSnapshot } from '../types/models';
 import { EnvBadge } from './EnvBadge';
+import { localizeProcessEntryName, localizeProcessRole, useI18n } from '../i18n';
 
 interface ProcessExplorerModalProps {
   onClose: () => void;
@@ -23,6 +24,7 @@ export function ProcessExplorerModal({
   onStopInstance,
   onNotify,
 }: ProcessExplorerModalProps) {
+  const { t } = useI18n();
   const [data, setData] = useState<ProcessExplorerSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -104,18 +106,18 @@ export function ProcessExplorerModal({
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="proc-modal-title" onClick={onClose}>
       <div className="modal-panel" style={{ width: 'min(720px, 100%)', maxWidth: 'none', maxHeight: '84vh', display: 'flex', flexDirection: 'column' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3 id="proc-modal-title">进程资源管理器</h3>
+          <h3 id="proc-modal-title">{t('proc.title')}</h3>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <button
               type="button"
               className="icon-btn"
               onClick={() => void load(false)}
-              title="立即刷新"
-              aria-label="立即刷新"
+              title={t('proc.refreshNow')}
+              aria-label={t('proc.refreshNow')}
             >
               <RefreshCw size={14} />
             </button>
-            <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+            <button type="button" className="icon-btn" onClick={onClose} aria-label={t('common.close')}>
               <X size={15} />
             </button>
           </div>
@@ -123,25 +125,25 @@ export function ProcessExplorerModal({
 
         <div className="proc-stats">
           <div className="proc-stat">
-            <span>总内存</span>
+            <span>{t('proc.totalMemory')}</span>
             <strong className="tabular">{data ? formatMemory(data.totalMemoryBytes) : '—'}</strong>
           </div>
           <div className="proc-stat">
-            <span>运行中实例</span>
+            <span>{t('proc.runningInstances')}</span>
             <strong className="tabular">{data ? instanceCount : '—'}</strong>
           </div>
           <div className="proc-stat">
-            <span>进程总数</span>
+            <span>{t('proc.totalProcesses')}</span>
             <strong className="tabular">{data ? totalProcesses : '—'}</strong>
           </div>
           <div className="proc-stat-meta">
-            {data ? `每 3 秒自动刷新 · 更新于 ${data.collectedAt}` : '正在采样…'}
+            {data ? t('proc.updatedMeta', { time: data.collectedAt }) : t('proc.sampling')}
           </div>
         </div>
 
         <div className="modal-body" style={{ overflowY: 'auto', flex: 1, minHeight: 160 }}>
           {loading && !data ? (
-            <div className="empty-state">正在读取进程树…</div>
+            <div className="empty-state">{t('proc.loading')}</div>
           ) : error && !data ? (
             <div className="empty-state" style={{ color: 'var(--red)' }}>{error}</div>
           ) : (
@@ -159,9 +161,9 @@ export function ProcessExplorerModal({
                       </span>
                       <div className="proc-who">
                         <div className="proc-name-line">
-                          <span className="proc-name">{entry.name}</span>
+                          <span className="proc-name">{localizeProcessEntryName(entry, t)}</span>
                           {entry.kind === 'manager' ? (
-                            <span className="sync-pill primary-tag">管理器</span>
+                            <span className="sync-pill primary-tag">{t('proc.managerBadge')}</span>
                           ) : (
                             <EnvBadge distro={entry.distro} />
                           )}
@@ -169,7 +171,7 @@ export function ProcessExplorerModal({
                         <div className="proc-meta mono">
                           PID {entry.pid}
                           {entry.cdpPort ? ` · CDP ${entry.cdpPort}` : ''}
-                          {` · ${entry.processCount} 个进程`}
+                          {` · ${t('proc.processCount', { count: entry.processCount })}`}
                         </div>
                       </div>
                       <div className="proc-mem tabular">{formatMemory(entry.memoryBytes)}</div>
@@ -184,21 +186,21 @@ export function ProcessExplorerModal({
                               )
                             }
                           >
-                            前置
+                            {t('common.focus')}
                           </button>
                           <button
                             type="button"
                             className="pill-btn danger sm"
                             disabled={stoppingId === entry.instanceId}
-                            title={confirmStopId === entry.instanceId ? '再次点击以确认停止该实例' : '停止该实例'}
+                            title={confirmStopId === entry.instanceId ? t('proc.confirmStopTip') : t('proc.stopTip')}
                             onClick={() => handleStopClick(entry.instanceId!)}
                           >
                             <Square size={10} />
                             {stoppingId === entry.instanceId
-                              ? '停止中…'
+                              ? t('common.stopping')
                               : confirmStopId === entry.instanceId
-                                ? '确认停止？'
-                                : '停止'}
+                                ? t('proc.confirmStop')
+                                : t('common.stop')}
                           </button>
                         </div>
                       )}
@@ -209,7 +211,7 @@ export function ProcessExplorerModal({
                         {entry.children.map((child) => (
                           <div key={`${entry.id}-${child.pid}`} className="proc-child-row">
                             <span className="mono proc-child-pid">{child.pid}</span>
-                            <span className="proc-child-role">{child.role}</span>
+                            <span className="proc-child-role">{localizeProcessRole(child.role, t)}</span>
                             <span className="mono proc-child-name">{child.name}</span>
                             <span className="tabular proc-child-mem">{formatMemory(child.memoryBytes)}</span>
                           </div>
@@ -225,7 +227,7 @@ export function ProcessExplorerModal({
 
         <div className="modal-footer">
           <button type="button" className="pill-btn" onClick={onClose}>
-            关闭
+            {t('common.close')}
           </button>
         </div>
       </div>

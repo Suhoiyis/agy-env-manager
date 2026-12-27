@@ -10,6 +10,7 @@ import type {
 import { pickDirectory, pickIconFile } from '../api/bridge';
 import { IconPreviewBox } from './IconPreviewBox';
 import { SegmentedControl } from './SegmentedControl';
+import { useI18n } from '../i18n';
 
 export interface DefaultIsolationPrefs {
   isolateConfig: boolean;
@@ -43,6 +44,7 @@ export function InstanceModal({
   onClose,
   onSave,
 }: InstanceModalProps) {
+  const { t } = useI18n();
   const isEdit = existing !== null;
   const defaultSlug = `Profile-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}`;
   const defaultUd = isEdit ? existing.userDataDir : `${profilesRoot}\\${defaultSlug}`;
@@ -113,15 +115,15 @@ export function InstanceModal({
     e.preventDefault();
     setError('');
     if (!name.trim()) {
-      setError('请填写实例名称');
+      setError(t('instModal.errNameRequired'));
       return;
     }
     if (!userDataDir.trim()) {
-      setError('请填写 User Data 目录');
+      setError(t('instModal.errUdRequired'));
       return;
     }
     if (needsIsolatedDir && !isWsl && !homeDir.trim()) {
-      setError('已开启 Windows 多开隔离，请填写隔离 Home 目录');
+      setError(t('instModal.errHomeRequired'));
       return;
     }
 
@@ -182,33 +184,33 @@ export function InstanceModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h3>{isEdit ? '编辑实例' : '新建实例'}</h3>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+          <h3>{isEdit ? t('instModal.editTitle') : t('instModal.createTitle')}</h3>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label={t('common.close')}>
             <X size={15} />
           </button>
         </div>
         <div className="modal-body">
           <div className="form-row">
-            <label className="form-label" htmlFor="inst-name">实例名称</label>
+            <label className="form-label" htmlFor="inst-name">{t('instModal.name')}</label>
             <input
               id="inst-name"
               className="field-input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="例如：WSL-Ubuntu-1"
+              placeholder={t('instModal.namePlaceholder')}
               autoFocus
             />
           </div>
 
           <div className="form-row">
-            <label className="form-label" htmlFor="inst-env">运行环境</label>
+            <label className="form-label" htmlFor="inst-env">{t('instModal.env')}</label>
             <select
               id="inst-env"
               className="field-select"
               value={preferredDistro}
               onChange={(e) => setPreferredDistro(e.target.value)}
             >
-              <option value="">本地 Windows</option>
+              <option value="">{t('common.localWindows')}</option>
               {distroOptions.map((d) => (
                 <option key={d} value={d}>WSL: {d}</option>
               ))}
@@ -216,22 +218,22 @@ export function InstanceModal({
           </div>
 
           <div className="form-row">
-            <span className="form-label">环境切换策略</span>
+            <span className="form-label">{t('instModal.policy')}</span>
             <div>
               <SegmentedControl
                 variant="compact"
                 value={envPolicy}
                 onChange={setEnvPolicy}
                 options={[
-                  { value: 'auto-follow', label: '自动跟随' },
-                  { value: 'locked', label: '锁定环境' },
+                  { value: 'auto-follow', label: t('instModal.policyAuto') },
+                  { value: 'locked', label: t('instModal.policyLocked') },
                 ]}
               />
             </div>
           </div>
 
           <div className="form-row">
-            <label className="form-label" htmlFor="inst-ud">User Data 目录</label>
+            <label className="form-label" htmlFor="inst-ud">{t('instModal.userData')}</label>
             <div className="inline-path">
               <input
                 id="inst-ud"
@@ -242,7 +244,7 @@ export function InstanceModal({
               <button
                 type="button"
                 className="browse-btn"
-                title="浏览目录"
+                title={t('common.browseDir')}
                 onClick={() => handleBrowse(setUserDataDir, userDataDir)}
               >
                 <FolderOpen size={14} />
@@ -252,7 +254,7 @@ export function InstanceModal({
 
           {!isEdit && managedInstances.length > 0 && (
             <div className="form-row">
-              <label className="form-label" htmlFor="inst-template">继承设置模板</label>
+              <label className="form-label" htmlFor="inst-template">{t('instModal.template')}</label>
               <select
                 id="inst-template"
                 className="field-select"
@@ -262,13 +264,13 @@ export function InstanceModal({
                 {managedInstances.map((item) => (
                   <option key={item.profile.id} value={item.profile.id}>
                     {item.profile.name}
-                    {item.profile.id === defaultTemplateId ? '（基准主实例）' : ''}
+                    {item.profile.id === defaultTemplateId ? t('instModal.templatePrimaryTag') : ''}
                   </option>
                 ))}
-                <option value="__none__">仅应用全局统一基线（不继承其他偏好）</option>
+                <option value="__none__">{t('instModal.templateNone')}</option>
               </select>
               <span className="hint-line">
-                自动写入防休眠、托盘、通知、提示音与更新策略；继承模板时会安全剥离远程控制与窗口运行态（跨 OS 自动跳过 shell 启动脚本）。
+                {t('instModal.templateHint')}
               </span>
               {templateInstanceId !== '__none__' && (
                 <>
@@ -279,7 +281,7 @@ export function InstanceModal({
                         checked={syncUserSettings}
                         onChange={(e) => setSyncUserSettings(e.target.checked)}
                       />
-                      <span>通用偏好（主题/语言/沙盒等）</span>
+                      <span>{t('instModal.syncUserSettings')}</span>
                     </label>
                     <label className="check-row">
                       <input
@@ -287,7 +289,7 @@ export function InstanceModal({
                         checked={syncRules}
                         onChange={(e) => setSyncRules(e.target.checked)}
                       />
-                      <span>全局 Rules（GEMINI.md / rules）</span>
+                      <span>{t('instModal.syncRules')}</span>
                     </label>
                     <label className="check-row">
                       <input
@@ -295,7 +297,7 @@ export function InstanceModal({
                         checked={syncSkills}
                         onChange={(e) => setSyncSkills(e.target.checked)}
                       />
-                      <span>Skills</span>
+                      <span>{t('instModal.syncSkills')}</span>
                     </label>
                     <label className="check-row">
                       <input
@@ -303,7 +305,7 @@ export function InstanceModal({
                         checked={syncPlugins}
                         onChange={(e) => setSyncPlugins(e.target.checked)}
                       />
-                      <span>插件</span>
+                      <span>{t('instModal.syncPlugins')}</span>
                     </label>
                     <label className="check-row">
                       <input
@@ -314,7 +316,7 @@ export function InstanceModal({
                           setSyncMcpManual(e.target.checked);
                         }}
                       />
-                      <span>独立 MCP（mcp_config.json）</span>
+                      <span>{t('instModal.syncMcp')}</span>
                     </label>
                     <label className="check-row">
                       <input
@@ -325,12 +327,12 @@ export function InstanceModal({
                           setSyncHooksManual(e.target.checked);
                         }}
                       />
-                      <span>全局 Hooks（hooks.json）</span>
+                      <span>{t('instModal.syncHooks')}</span>
                     </label>
                   </div>
                   {isCrossOsTemplate && (effectiveSyncMcp || effectiveSyncHooks) && (
                     <span className="warn-line">
-                      跨 Windows / WSL 同步时，本地 stdio MCP 或 Hook 命令路径可能需要手动调整。
+                      {t('instModal.crossOsWarn')}
                     </span>
                   )}
                 </>
@@ -344,7 +346,7 @@ export function InstanceModal({
               className="text-btn accent"
               onClick={() => setShowAdvanced((v) => !v)}
             >
-              {showAdvanced ? '收起高级选项' : '同环境多开（自定义隔离项）'}
+              {showAdvanced ? t('instModal.hideAdvanced') : t('instModal.showAdvanced')}
             </button>
             {showAdvanced && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginTop: 10 }}>
@@ -355,12 +357,10 @@ export function InstanceModal({
                     onChange={(e) => handleIsolateToggle(e.target.checked)}
                   />
                   <span>
-                    启用多开隔离
+                    {t('instModal.isolateEnable')}
                     <br />
                     <span className="hint-line">
-                      {isWsl
-                        ? '通过 WSLENV 透传对应目录环境变量，不影响发行版 ~/.bashrc 与 ~/.ssh。'
-                        : '同 Windows 环境多开时，按下方勾选项独立隔离对应目录。'}
+                      {isWsl ? t('instModal.isolateWslHint') : t('instModal.isolateWinHint')}
                     </span>
                   </span>
                 </label>
@@ -373,7 +373,7 @@ export function InstanceModal({
                         checked={isolateConfig}
                         onChange={(e) => setIsolateConfig(e.target.checked)}
                       />
-                      <span>隔离插件与 Skills 配置（.gemini/config）</span>
+                      <span>{t('instModal.isolateConfig')}</span>
                     </label>
                     <label className="check-row">
                       <input
@@ -381,26 +381,26 @@ export function InstanceModal({
                         checked={isolateConversations}
                         onChange={(e) => setIsolateConversations(e.target.checked)}
                       />
-                      <span>隔离会话记录与产物（.gemini/antigravity）</span>
+                      <span>{t('instModal.isolateConversations')}</span>
                     </label>
 
                     {!isolateConfig && !isolateConversations && (
                       <span className="hint-line">
-                        未选择隔离项，仅隔离窗口 User Data（登录态与窗口状态）。
+                        {t('instModal.isolateNoneHint')}
                       </span>
                     )}
 
                     {needsIsolatedDir && isWsl && (
                       <div className="form-row" style={{ marginTop: 2 }}>
                         <label className="form-label" htmlFor="inst-wsl-home">
-                          WSL 隔离目录（Linux 路径，可选）
+                          {t('instModal.wslHomeLabel')}
                         </label>
                         <input
                           id="inst-wsl-home"
                           className="field-input mono"
                           value={wslHomeDir}
                           onChange={(e) => setWslHomeDir(e.target.value)}
-                          placeholder="留空自动使用 ~/.agy-instances/<实例ID>"
+                          placeholder={t('instModal.wslHomePlaceholder')}
                         />
                       </div>
                     )}
@@ -412,12 +412,12 @@ export function InstanceModal({
                             className="field-input mono"
                             value={homeDir}
                             onChange={(e) => setHomeDir(e.target.value)}
-                            placeholder="Windows 隔离 Home 目录"
+                            placeholder={t('instModal.winHomePlaceholder')}
                           />
                           <button
                             type="button"
                             className="browse-btn"
-                            title="浏览目录"
+                            title={t('common.browseDir')}
                             onClick={() => handleBrowse(setHomeDir, homeDir)}
                           >
                             <FolderOpen size={14} />
@@ -431,7 +431,7 @@ export function InstanceModal({
                               onChange={(e) => setIsolateUserProfile(e.target.checked)}
                             />
                             <span className="warn-line">
-                              同时隔离 USERPROFILE（推荐开启，因 Node os.homedir() 读取 USERPROFILE）
+                              {t('instModal.isolateUserProfile')}
                             </span>
                           </label>
                         )}
@@ -444,7 +444,7 @@ export function InstanceModal({
           </div>
 
           <div className="form-row">
-            <span className="form-label">窗口图标</span>
+            <span className="form-label">{t('instModal.iconLabel')}</span>
             <div className="icon-mode-row">
               <IconPreviewBox
                 iconMode={iconMode}
@@ -455,12 +455,12 @@ export function InstanceModal({
                 variant="compact"
                 value={iconMode}
                 onChange={setIconMode}
-                ariaLabel="窗口图标模式"
+                ariaLabel={t('instModal.iconModeAria')}
                 options={[
-                  { value: 'none', label: '原版无角标' },
-                  { value: 'auto', label: '自动角标' },
-                  { value: 'custom-badge', label: '自定义角标' },
-                  { value: 'custom-full', label: '替换整图' },
+                  { value: 'none', label: t('instModal.iconNone') },
+                  { value: 'auto', label: t('instModal.iconAuto') },
+                  { value: 'custom-badge', label: t('instModal.iconCustomBadge') },
+                  { value: 'custom-full', label: t('instModal.iconCustomFull') },
                 ]}
               />
             </div>
@@ -470,12 +470,12 @@ export function InstanceModal({
                   className="field-input mono"
                   value={iconPath}
                   onChange={(e) => setIconPath(e.target.value)}
-                  placeholder="选择本地 .png 或 .ico 图片"
+                  placeholder={t('instModal.iconPathPlaceholder')}
                 />
                 <button
                   type="button"
                   className="browse-btn"
-                  title="选择图标图片"
+                  title={t('instModal.iconPickTitle')}
                   onClick={async () => {
                     const p = await pickIconFile(iconPath);
                     if (p) setIconPath(p);
@@ -487,12 +487,12 @@ export function InstanceModal({
             )}
             <span className="hint-line">
               {iconMode === 'none'
-                ? '保持 Antigravity 原版图标，不叠加角标。'
+                ? t('instModal.iconHintNone')
                 : iconMode === 'auto'
-                  ? '自动按 Windows / WSL 发行版生成右下角 Logo 角标。'
+                  ? t('instModal.iconHintAuto')
                   : iconMode === 'custom-badge'
-                    ? '将所选 .png / .ico 图片裁成圆形徽章贴在右下角。'
-                    : '使用所选 .png / .ico 图片完整替换窗口与快捷方式图标。'}
+                    ? t('instModal.iconHintBadge')
+                    : t('instModal.iconHintFull')}
             </span>
           </div>
 
@@ -504,7 +504,7 @@ export function InstanceModal({
                   checked={createDesktopShortcut}
                   onChange={(e) => setCreateDesktopShortcut(e.target.checked)}
                 />
-                <span>创建桌面快捷方式</span>
+                <span>{t('instModal.createDesktopShortcut')}</span>
               </label>
               <label className="check-row">
                 <input
@@ -512,7 +512,7 @@ export function InstanceModal({
                   checked={createStartMenuShortcut}
                   onChange={(e) => setCreateStartMenuShortcut(e.target.checked)}
                 />
-                <span>添加到开始菜单</span>
+                <span>{t('instModal.createStartMenuShortcut')}</span>
               </label>
             </div>
           )}
@@ -525,9 +525,11 @@ export function InstanceModal({
           )}
         </div>
         <div className="modal-footer">
-          <button type="button" className="pill-btn" onClick={onClose} disabled={saving}>取消</button>
+          <button type="button" className="pill-btn" onClick={onClose} disabled={saving}>
+            {t('common.cancel')}
+          </button>
           <button type="submit" className="pill-btn primary" disabled={saving}>
-            {saving ? '保存中…' : '保存'}
+            {saving ? t('common.saving') : t('common.save')}
           </button>
         </div>
       </form>

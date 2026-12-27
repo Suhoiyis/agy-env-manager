@@ -51,6 +51,7 @@ import type {
   InstanceProfile,
   InstancesSnapshot,
   InstanceViewItem,
+  LanguagePref,
   NewInstanceSyncOptions,
   RunningInstance,
   SyncTargetAssetsRequest,
@@ -77,17 +78,11 @@ import {
   getSavedTheme,
   type ThemePref,
 } from './components/ThemeManager';
+import { useI18n } from './i18n';
 import { InstancesView } from './views/InstancesView';
 import { MatrixView } from './views/MatrixView';
 import { ConversationsView, type ConversationEnvTab } from './views/ConversationsView';
 import { SettingsView } from './views/SettingsView';
-
-const TAB_TITLES: Record<NavTab, string> = {
-  instances: '实例与环境',
-  matrix: 'Skills、插件与配置',
-  conversations: '会话中心',
-  settings: '设置与备份',
-};
 
 interface Toast {
   id: number;
@@ -96,6 +91,7 @@ interface Toast {
 }
 
 export function App() {
+  const { language, setLanguage, t } = useI18n();
   const [tab, setTab] = useState<NavTab>('instances');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(212);
@@ -198,10 +194,10 @@ export function App() {
           setConvEnvTabs(computeConvEnvTabs(items));
         }
       } catch (err) {
-        pushToast(`加载会话失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        pushToast(t('toast.loadConvFailed', { error: err instanceof Error ? err.message : String(err) }), 'error');
       }
     },
-    [envFilter, convQuery, pushToast, computeConvEnvTabs],
+    [envFilter, convQuery, pushToast, computeConvEnvTabs, t],
   );
 
   const bootstrap = useCallback(async () => {
@@ -210,6 +206,13 @@ export function App() {
     try {
       const boot = await getBootstrapState();
       setConfig(boot.config);
+      if (
+        boot.config.language === 'system' ||
+        boot.config.language === 'zh-CN' ||
+        boot.config.language === 'en-US'
+      ) {
+        setLanguage(boot.config.language);
+      }
       setSnapshot(boot.instances);
       setIsPreviewMode(boot.isPreviewMode);
       setLoading(false);
@@ -231,7 +234,7 @@ export function App() {
       getAssetsMatrix()
         .then((m) => setMatrix(m))
         .catch((err) => {
-          pushToast(`扫描资产失败：${err instanceof Error ? err.message : String(err)}`, 'warn');
+          pushToast(t('toast.scanAssetsFailed', { error: err instanceof Error ? err.message : String(err) }), 'warn');
         })
         .finally(() => setMatrixLoading(false));
 
@@ -241,15 +244,15 @@ export function App() {
           setConvEnvTabs(computeConvEnvTabs(convs));
         })
         .catch((err) => {
-          pushToast(`加载会话失败：${err instanceof Error ? err.message : String(err)}`, 'warn');
+          pushToast(t('toast.loadConvFailed', { error: err instanceof Error ? err.message : String(err) }), 'warn');
         });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setBootError(msg);
       setLoading(false);
-      pushToast(`初始化失败：${msg}`, 'error');
+      pushToast(t('toast.initFailed', { error: msg }), 'error');
     }
-  }, [pushToast, computeConvEnvTabs]);
+  }, [pushToast, computeConvEnvTabs, setLanguage, t]);
 
   useEffect(() => {
     let active = true;
@@ -268,9 +271,9 @@ export function App() {
         const from = evt.previousDistro || 'Windows';
         const to = evt.newDistro || 'Windows';
         if (evt.policy === 'locked') {
-          pushToast(`${evt.instanceName} 已从 ${from} 切至 ${to}（已锁定告警）`, 'warn');
+          pushToast(t('toast.envLockedWarn', { name: evt.instanceName, from, to }), 'warn');
         } else {
-          pushToast(`${evt.instanceName} 已自动跟随至 ${to}`, 'info');
+          pushToast(t('toast.envAutoFollow', { name: evt.instanceName, to }), 'info');
         }
       });
       unsubClose = await subscribeCloseRequested(() => {
@@ -284,7 +287,7 @@ export function App() {
       unsubEnv?.();
       unsubClose?.();
     };
-  }, [bootstrap, pushToast]);
+  }, [bootstrap, pushToast, t]);
 
   useEffect(() => {
     if (!loading) {
@@ -306,6 +309,17 @@ export function App() {
   function handleReduceMotionChange(next: boolean) {
     setReduceMotion(next);
     applyReduceMotion(next);
+  }
+
+  function handleLanguageChange(next: LanguagePref) {
+    setLanguage(next);
+    void updateSettings({ language: next })
+      .then((updated) => {
+        setConfig(updated);
+      })
+      .catch((err) => {
+        pushToast(err instanceof Error ? err.message : String(err), 'error');
+      });
   }
 
   async function runAction(action: () => Promise<void>, successMessage?: string) {
@@ -354,9 +368,9 @@ export function App() {
       setConfig((prev) => (prev ? { ...prev, globalInstancePrefs: res.prefs } : prev));
       const restartHint =
         res.runningNeedRestart.length > 0
-          ? `；运行中的 ${res.runningNeedRestart.join('、')} 重启后生效`
+          ? t('toast.globalRestartHint', { names: res.runningNeedRestart.join(t('guard.joinSep')) })
           : '';
-      pushToast(`已同步全局设置至 ${res.syncedInstances} 个实例${restartHint}`, 'info');
+      pushToast(t('toast.globalSynced', { count: res.syncedInstances, restart: restartHint }), 'info');
       for (const w of res.warnings) {
         pushToast(w, 'warn');
       }
@@ -375,7 +389,7 @@ export function App() {
       setSnapshot(next);
       setMatrix(await getAssetsMatrix());
       await refreshGlobalPrefs();
-    }, isCreate ? '实例已创建并完成初始同步' : '实例配置已保存');
+    }, isCreate ? t('toast.instanceCreated') : t('toast.instanceSaved'));
   }
 
   async function handleDeleteProfile(instanceId: string, deleteData: boolean) {
@@ -384,7 +398,7 @@ export function App() {
       setSnapshot(next);
       setMatrix(await getAssetsMatrix());
       await refreshGlobalPrefs();
-    }, deleteData ? '实例与数据目录已移除' : '已移除实例配置');
+    }, deleteData ? t('toast.instanceDeletedWithData') : t('toast.instanceDeletedConfig'));
   }
 
   async function handleAdopt(running: RunningInstance) {
@@ -392,21 +406,21 @@ export function App() {
       setSnapshot(await adoptInstance(running));
       setMatrix(await getAssetsMatrix());
       await refreshGlobalPrefs();
-    }, '已纳管实例');
+    }, t('toast.instanceAdopted'));
   }
 
   async function handleLaunch(instanceId: string) {
     await runAction(async () => {
       setSnapshot(await launchInstance(instanceId));
       setMatrix(await getAssetsMatrix());
-    }, '已启动并透传 ANTIGRAVITY_USER_DATA_DIR');
+    }, t('toast.instanceLaunched'));
   }
 
   async function handleFocus(instanceId: string) {
     await runAction(async () => {
       const ok = await focusInstance(instanceId);
       pushToast(
-        ok ? '已将实例窗口切换到前台' : '未找到可见窗口（可能已最小化到系统托盘）',
+        ok ? t('toast.instanceFocused') : t('toast.instanceFocusMissing'),
         ok ? 'info' : 'warn',
       );
     });
@@ -416,20 +430,20 @@ export function App() {
     await runAction(async () => {
       setSnapshot(await restartInstance(instanceId));
       setMatrix(await getAssetsMatrix());
-    }, '已安全重启实例');
+    }, t('toast.instanceRestarted'));
   }
 
   async function handleStop(instanceId: string) {
     await runAction(async () => {
       setSnapshot(await stopInstance(instanceId));
-    }, '已停止实例');
+    }, t('toast.instanceStopped'));
   }
 
   async function handleSyncEnv(instanceId: string, action: 'adopt-live' | 'restart-locked') {
     await runAction(async () => {
       setSnapshot(await syncInstanceEnv(instanceId, action));
       setMatrix(await getAssetsMatrix());
-    }, action === 'adopt-live' ? '已同步为当前环境' : '已按锁定环境重启');
+    }, action === 'adopt-live' ? t('toast.envAdopted') : t('toast.envRestartedLocked'));
   }
 
   function applyMatrixResult(nextMatrix: AssetsMatrix) {
@@ -443,16 +457,16 @@ export function App() {
 
   function targetRunningSuffix(envKey: string): string {
     const target = matrix?.environments.find((e) => e.key === envKey);
-    return target?.running ? '（运行中实例需新开会话或重启后生效）' : '';
+    return target?.running ? t('toast.runningRestartSuffix') : '';
   }
 
   async function handleToggleAsset(request: ToggleAssetRequest) {
     const suffix = targetRunningSuffix(request.envKey);
     const label = request.overwrite
-      ? '已覆盖更新'
+      ? t('toast.assetOverwritten')
       : request.enabled
-        ? '已启用'
-        : '已无损停用';
+        ? t('toast.assetEnabled')
+        : t('toast.assetDisabled');
     await runAction(async () => {
       applyMatrixResult(await toggleAssetEnv(request));
     }, `${label}${suffix}`);
@@ -462,12 +476,12 @@ export function App() {
     const suffix = targetRunningSuffix(request.envKey);
     await runAction(async () => {
       applyMatrixResult(await batchToggleAssets(request));
-    }, `${request.enabled ? `已批量启用 ${request.assetIds.length} 项` : `已批量停用 ${request.assetIds.length} 项`}${suffix}`);
+    }, `${request.enabled ? t('toast.batchEnabled', { count: request.assetIds.length }) : t('toast.batchDisabled', { count: request.assetIds.length })}${suffix}`);
   }
 
   async function handleSyncTarget(request: SyncTargetAssetsRequest) {
     const suffix = targetRunningSuffix(request.targetEnvKey);
-    const modeLabel = request.mode === 'mirror' ? '已镜像对齐目标配置' : '已增量合并目标配置';
+    const modeLabel = request.mode === 'mirror' ? t('toast.syncMirrored') : t('toast.syncMerged');
     await runAction(async () => {
       applyMatrixResult(await syncTargetAssets(request));
     }, `${modeLabel}${suffix}`);
@@ -476,13 +490,13 @@ export function App() {
   async function handleIngestAsset(assetId: string, sourceEnvKey?: string) {
     await runAction(async () => {
       applyMatrixResult(await ingestAssetToLibrary(assetId, sourceEnvKey));
-    }, sourceEnvKey ? '已从当前实例刷新总库' : '已复制收纳至独立总库');
+    }, sourceEnvKey ? t('toast.ingestedFromEnv') : t('toast.ingestedToLib'));
   }
 
   async function handleIngestAllExternal() {
     await runAction(async () => {
       applyMatrixResult(await ingestAllExternalToLibrary());
-    }, '已将所有外部资产收纳至独立总库');
+    }, t('toast.ingestedAll'));
   }
 
   async function handleEnableGuards(item: GuardHealthItem) {
@@ -494,7 +508,7 @@ export function App() {
           enabled: true,
         }),
       );
-    }, `已为「${item.instanceName}」开启安全护栏插件`);
+    }, t('toast.guardsEnabled', { name: item.instanceName }));
   }
 
   async function handleDismissGuardWarning(instanceId: string) {
@@ -509,7 +523,7 @@ export function App() {
             }
           : prev,
       );
-    }, '已忽略该实例的护栏提醒');
+    }, t('toast.guardDismissed'));
   }
 
   async function handleSelectConversation(summary: ConversationSummary) {
@@ -517,16 +531,16 @@ export function App() {
       const detail = await getConversationDetail(summary.envKey, summary.id);
       setSelectedDetail(detail);
     } catch (err) {
-      pushToast(`读取会话失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      pushToast(t('toast.readConvFailed', { error: err instanceof Error ? err.message : String(err) }), 'error');
     }
   }
 
   async function handleCopyId(id: string) {
     try {
       await navigator.clipboard.writeText(id);
-      pushToast('已复制会话 ID');
+      pushToast(t('toast.copiedId'));
     } catch {
-      pushToast('复制失败，请手动复制', 'warn');
+      pushToast(t('toast.copyFailed'), 'warn');
     }
   }
 
@@ -537,7 +551,7 @@ export function App() {
   async function handleExportMd(envKey: string, conversationId: string, targetPath: string) {
     await runAction(async () => {
       await exportConversationMarkdown(envKey, conversationId, targetPath);
-    }, `已导出 Markdown`);
+    }, t('toast.exportedMd'));
   }
 
   async function handleSaveSettings(patch: AppSettingsPatch) {
@@ -552,13 +566,13 @@ export function App() {
       if (needsMatrixRefresh) {
         setMatrix(await getAssetsMatrix());
       }
-    }, '设置已保存');
+    }, t('toast.settingsSaved'));
   }
 
   async function handleExportBundle(targetPath: string, includeAssets: boolean) {
     await runAction(async () => {
       const result = await exportConfigBundle(targetPath, includeAssets);
-      pushToast(`已导出 ${result.instanceCount} 个实例、${result.assetCount} 项资产`);
+      pushToast(t('toast.exportedBundle', { instances: result.instanceCount, assets: result.assetCount }));
     });
   }
 
@@ -568,13 +582,13 @@ export function App() {
       setConfig(boot.config);
       setSnapshot(boot.instances);
       setMatrix(await getAssetsMatrix());
-    }, '已导入备份配置');
+    }, t('toast.importedBundle'));
   }
 
   async function handleExitManager() {
     await runAction(
       () => exitManager(),
-      isPreviewMode ? '预览模式：桌面端会退出接管且保留运行实例' : undefined,
+      isPreviewMode ? t('toast.previewExit') : undefined,
     );
   }
 
@@ -584,11 +598,11 @@ export function App() {
       const next = await resolveCloseRequest(action, remember);
       setConfig(next);
       if (isPreviewMode) {
-        const suffix = remember ? '（已记住选择）' : '';
+        const suffix = remember ? t('toast.previewRemembered') : '';
         pushToast(
           action === 'minimize-to-tray'
-            ? `预览模式：窗口将最小化到托盘${suffix}`
-            : `预览模式：程序将彻底退出${suffix}`,
+            ? t('toast.previewMinimize', { suffix })
+            : t('toast.previewForceExit', { suffix }),
           'info',
         );
       }
@@ -618,7 +632,7 @@ export function App() {
         await openPathInExplorer(target);
       }
     } catch (err) {
-      pushToast(`无法打开目录：${err instanceof Error ? err.message : String(err)}`, 'error');
+      pushToast(t('toast.openDirFailed', { error: err instanceof Error ? err.message : String(err) }), 'error');
     }
   }
 
@@ -633,18 +647,18 @@ export function App() {
     const base = meta?.issuesUrl ?? 'https://github.com/Suhoiyis/agy-env-manager/issues/new';
     const wslInfo = snapshot?.wslDistros.length
       ? snapshot.wslDistros.join(', ')
-      : snapshot?.wslError ?? '无';
+      : snapshot?.wslError ?? t('app.none');
     const appVer = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.2.0';
     const body = [
-      '### 问题描述',
+      t('issue.problemHeading'),
       '',
-      '### 环境信息',
-      `- 版本：v${meta?.version ?? appVer} (${meta?.gitCommit ?? 'unknown'})`,
-      `- 构建日期：${meta?.buildDate ?? 'unknown'}`,
-      `- 操作系统：${meta?.osInfo ?? 'Windows'}`,
-      `- Tauri / Rust：${meta?.tauriVersion ?? '2.x'} / ${meta?.rustcVersion ?? 'unknown'}`,
-      `- WSL 发行版：${wslInfo}`,
-      `- 纳管实例数：${snapshot?.managed.length ?? 0}`,
+      t('issue.envHeading'),
+      t('issue.version', { version: meta?.version ?? appVer, commit: meta?.gitCommit ?? 'unknown' }),
+      t('issue.buildDate', { date: meta?.buildDate ?? 'unknown' }),
+      t('issue.os', { os: meta?.osInfo ?? 'Windows' }),
+      t('issue.stack', { tauri: meta?.tauriVersion ?? '2.x', rust: meta?.rustcVersion ?? 'unknown' }),
+      t('issue.wsl', { wsl: wslInfo }),
+      t('issue.managedCount', { count: snapshot?.managed.length ?? 0 }),
     ].join('\n');
     const url = `${base}?title=${encodeURIComponent('[Bug] ')}&body=${encodeURIComponent(body)}`;
     await handleOpenExternal(url);
@@ -657,9 +671,9 @@ export function App() {
     const viteVer = typeof __APP_VITE_VERSION__ !== 'undefined' ? __APP_VITE_VERSION__ : 'unknown';
     const wslInfo = snapshot?.wslDistros.length
       ? snapshot.wslDistros.join(', ')
-      : snapshot?.wslError ?? '无';
+      : snapshot?.wslError ?? t('app.none');
     const text = [
-      `${meta?.appName ?? 'Antigravity WSL 环境管理器'} v${meta?.version ?? appVer}`,
+      `${t('app.title')} v${meta?.version ?? appVer}`,
       `Commit: ${meta?.gitCommit ?? 'unknown'} (${meta?.gitCommitDate ?? 'unknown'})`,
       `Build Date: ${meta?.buildDate ?? 'unknown'}`,
       `Tauri: ${meta?.tauriVersion ?? '2.x'} | Rust: ${meta?.rustcVersion ?? 'unknown'} | React: ${reactVer} | Vite: ${viteVer}`,
@@ -669,9 +683,9 @@ export function App() {
     ].join('\n');
     try {
       await navigator.clipboard.writeText(text);
-      pushToast('已复制诊断信息');
+      pushToast(t('toast.copiedDiagnostics'));
     } catch {
-      pushToast('复制失败，请手动复制', 'warn');
+      pushToast(t('toast.copyFailed'), 'warn');
     }
   }
 
@@ -746,15 +760,15 @@ export function App() {
   const renderMinimalBootChrome = () => (
     <header className="boot-bar" data-tauri-drag-region>
       <span className="top-crumb" data-tauri-drag-region>
-        Antigravity WSL 环境管理器
+        {t('app.title')}
       </span>
-      <div className="win-controls" aria-label="窗口控制">
+      <div className="win-controls" aria-label={t('titlebar.winControlsAria')}>
         <button
           type="button"
           className="win-btn"
           onClick={() => void minimizeMainWindow()}
-          title="最小化"
-          aria-label="最小化"
+          title={t('titlebar.minimize')}
+          aria-label={t('titlebar.minimize')}
         >
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
             <path d="M0 5h10" stroke="currentColor" strokeWidth="1" />
@@ -764,8 +778,8 @@ export function App() {
           type="button"
           className="win-btn"
           onClick={() => void toggleMaximizeMainWindow()}
-          title="最大化"
-          aria-label="最大化"
+          title={t('titlebar.maximize')}
+          aria-label={t('titlebar.maximize')}
         >
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
             <rect x="0.5" y="0.5" width="9" height="9" stroke="currentColor" strokeWidth="1" />
@@ -775,8 +789,8 @@ export function App() {
           type="button"
           className="win-btn close"
           onClick={() => void closeMainWindow()}
-          title="关闭"
-          aria-label="关闭"
+          title={t('titlebar.close')}
+          aria-label={t('titlebar.close')}
         >
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
             <path d="M0.5 0.5L9.5 9.5M9.5 0.5L0.5 9.5" stroke="currentColor" strokeWidth="1.05" />
@@ -791,7 +805,7 @@ export function App() {
       <>
         {renderMinimalBootChrome()}
         <div className="empty-state" style={{ marginTop: 140 }}>
-          正在加载环境…
+          {t('app.loading')}
         </div>
       </>
     );
@@ -802,9 +816,11 @@ export function App() {
       <>
         {renderMinimalBootChrome()}
         <div className="empty-state" style={{ marginTop: 120 }}>
-          <div style={{ marginBottom: 12 }}>初始化环境失败：{bootError ?? '未知错误'}</div>
+          <div style={{ marginBottom: 12 }}>
+            {t('app.bootFailed', { error: bootError ?? t('app.unknownError') })}
+          </div>
           <button type="button" className="btn primary" onClick={() => void bootstrap()}>
-            重试
+            {t('app.retry')}
           </button>
         </div>
       </>
@@ -816,8 +832,17 @@ export function App() {
     snapshot.wslDistros.length > 0
       ? snapshot.wslDistros.join(', ')
       : snapshot.wslError
-        ? '不可用'
-        : '无 WSL';
+        ? t('app.unavailable')
+        : t('app.noWsl');
+
+  const tabTitle =
+    tab === 'instances'
+      ? t('tab.instances')
+      : tab === 'matrix'
+        ? t('tab.matrix')
+        : tab === 'conversations'
+          ? t('tab.conversations')
+          : t('tab.settings');
 
   return (
     <div
@@ -841,7 +866,7 @@ export function App() {
 
       <TitleBar
         tab={tab}
-        title={TAB_TITLES[tab]}
+        title={tabTitle}
         sidebarOpen={sidebarOpen}
         onExpandSidebar={() => toggleSidebar(true)}
         onSelectTab={setTab}
@@ -911,7 +936,7 @@ export function App() {
         ) : (
           <main className="main-scroll">
             <div className="empty-state">
-              {matrixLoading ? '正在扫描各环境插件与 Skills…' : '暂无资产数据，请点击右上角刷新重试'}
+              {matrixLoading ? t('app.assetsLoading') : t('app.assetsEmpty')}
             </div>
           </main>
         ))}
@@ -940,8 +965,10 @@ export function App() {
           config={config}
           managedInstances={snapshot.managed}
           globalPrefsState={globalPrefsState}
+          language={language}
           theme={theme}
           reduceMotion={reduceMotion}
+          onLanguageChange={handleLanguageChange}
           onThemeChange={handleThemeChange}
           onReduceMotionChange={handleReduceMotionChange}
           onSaveGlobalPrefs={handleSaveGlobalPrefs}
@@ -972,6 +999,7 @@ export function App() {
           onOpenDataDir={(kind) => void handleOpenDataDir(kind)}
           onRefresh={() => void handleGlobalRefresh()}
           onCycleTheme={cycleTheme}
+          onLanguageChange={handleLanguageChange}
           onToggleSidebar={() => toggleSidebar()}
           onOpenSettings={() => setTab('settings')}
           onOpenShortcuts={() => setInfoModal('shortcuts')}

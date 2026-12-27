@@ -39,6 +39,7 @@ import {
   normalizeMockPath,
   type MockStore,
 } from './mockData';
+import { t } from '../i18n';
 
 export function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -81,7 +82,7 @@ function buildMockInstancesSnapshot(): InstancesSnapshot {
 
 function assertNoMockConflict(candidate: InstanceProfile, ignoreId?: string): void {
   const candUd = normalizeMockPath(candidate.userDataDir);
-  if (!candUd) throw new Error('User Data 目录不能为空');
+  if (!candUd) throw new Error(t('bridge.errUdEmpty'));
   const isWsl = Boolean(candidate.preferredDistro.trim());
   const needsIsolatedDir =
     candidate.isolateHome && (candidate.isolateConfig || candidate.isolateConversations);
@@ -93,18 +94,18 @@ function assertNoMockConflict(candidate: InstanceProfile, ignoreId?: string): vo
   const systemHome = normalizeMockPath('C:\\Users\\32188');
 
   if (needsIsolatedDir && !isWsl && candHome && candHome === systemHome) {
-    throw new Error('隔离 Home 目录不能设置为系统默认用户目录');
+    throw new Error(t('bridge.errHomeDefault'));
   }
   if (needsIsolatedDir && isWsl && candWslHome) {
     if (!candWslHome.startsWith('/') || candWslHome === '/' || candWslHome === '/root') {
-      throw new Error('WSL 隔离目录必须是合法的 Linux 绝对路径，且不能为 / 或 /root');
+      throw new Error(t('bridge.errWslHomeInvalid'));
     }
   }
 
   for (const existing of mockStore.config.instances) {
     if (ignoreId && existing.id === ignoreId) continue;
     if (normalizeMockPath(existing.userDataDir) === candUd) {
-      throw new Error(`User Data 目录与实例 "${existing.name}" 冲突`);
+      throw new Error(t('bridge.errUdConflict', { name: existing.name }));
     }
     const existingNeedsDir =
       existing.isolateHome && (existing.isolateConfig || existing.isolateConversations);
@@ -114,7 +115,7 @@ function assertNoMockConflict(candidate: InstanceProfile, ignoreId?: string): vo
       !existing.preferredDistro.trim() &&
       normalizeMockPath(existing.homeDir) === candHome
     ) {
-      throw new Error(`隔离 Home 目录与实例 "${existing.name}" 冲突`);
+      throw new Error(t('bridge.errHomeConflict', { name: existing.name }));
     }
     if (
       candWslHome &&
@@ -122,7 +123,7 @@ function assertNoMockConflict(candidate: InstanceProfile, ignoreId?: string): vo
       existing.preferredDistro.trim().toLowerCase() === candidate.preferredDistro.trim().toLowerCase() &&
       existing.wslHomeDir?.trim().replace(/\\/g, '/').replace(/\/+$/, '') === candWslHome
     ) {
-      throw new Error(`WSL 隔离目录与同发行版实例 "${existing.name}" 冲突`);
+      throw new Error(t('bridge.errWslHomeConflict', { name: existing.name }));
     }
   }
 }
@@ -200,7 +201,7 @@ function resolveMockConfigKey(profile: InstanceProfile): string {
 
 function computeMockInstancePrefsStatus(instanceId: string): InstancePrefsStatus {
   const profile = mockStore.config.instances.find((i) => i.id === instanceId);
-  if (!profile) throw new Error(`未找到实例：${instanceId}`);
+  if (!profile) throw new Error(t('bridge.errInstNotFound', { id: instanceId }));
   const prefs = mockStore.config.globalInstancePrefs ?? defaultMockGlobalPrefs();
   const primary = resolveMockPrimary(mockStore.config);
   const primaryId = primary?.id ?? '';
@@ -397,7 +398,7 @@ export async function launchInstance(instanceId: string): Promise<InstancesSnaps
     return invoke<InstancesSnapshot>('launch_instance', { instanceId });
   }
   const profile = mockStore.config.instances.find((i) => i.id === instanceId);
-  if (!profile) throw new Error('未找到目标实例');
+  if (!profile) throw new Error(t('bridge.errTargetInstNotFound'));
   const distro =
     profile.envPolicy === 'locked'
       ? profile.preferredDistro
@@ -433,7 +434,7 @@ export async function syncInstanceEnv(
     return invoke<InstancesSnapshot>('sync_instance_env', { instanceId, action });
   }
   const profile = mockStore.config.instances.find((i) => i.id === instanceId);
-  if (!profile) throw new Error('未找到目标实例');
+  if (!profile) throw new Error(t('bridge.errTargetInstNotFound'));
   const key = normalizeMockPath(profile.userDataDir);
   const running = mockStore.runningByUd[key];
   if (action === 'adopt-live' && running) {
@@ -502,18 +503,18 @@ function applyMockToggle(
   }
   if (enabled && isMcp && row.mcpMeta?.transport === 'stdio') {
     if (target.kind === 'wsl' && row.mcpMeta.hasWindowsPath) {
-      return `MCP ${row.name} 包含 Windows 路径或 .exe/.cmd 命令，同步到 WSL ${target.distro} 后可能无法启动，请检查 command/args`;
+      return t('bridge.warnMcpWinToWsl', { name: row.name, distro: target.distro });
     }
     if (target.kind !== 'wsl' && row.mcpMeta.hasPosixPath) {
-      return `MCP ${row.name} 包含 Linux 路径，同步到 Windows 后可能无法启动，请检查 command/args`;
+      return t('bridge.warnMcpPosixToWin', { name: row.name });
     }
   }
   if (enabled && isHook && row.hookMeta) {
     if (target.kind === 'wsl' && row.hookMeta.hasWindowsPath) {
-      return `Hook ${row.name} 包含 Windows 命令或路径（.ps1/.cmd/盘符），同步到 WSL ${target.distro} 后可能无法执行`;
+      return t('bridge.warnHookWinToWsl', { name: row.name, distro: target.distro });
     }
     if (target.kind !== 'wsl' && row.hookMeta.hasPosixPath) {
-      return `Hook ${row.name} 包含 Linux 命令或路径（.sh/bash//usr），同步到 Windows 后可能无法执行`;
+      return t('bridge.warnHookPosixToWin', { name: row.name });
     }
   }
   return null;
@@ -524,7 +525,7 @@ export async function toggleAssetEnv(request: ToggleAssetRequest): Promise<Asset
     return invoke<AssetsMatrix>('toggle_asset_env', { request });
   }
   const row = mockStore.matrixRows.find((r) => r.id === request.assetId);
-  if (!row) throw new Error('未找到目标资产');
+  if (!row) throw new Error(t('bridge.errTargetAssetNotFound'));
   const warning = applyMockToggle(
     request.assetId,
     request.envKey,
@@ -608,7 +609,7 @@ export async function getInstanceRemoteControl(
     return invoke<RemoteControlSettings>('get_instance_remote_control', { instanceId });
   }
   const target = mockStore.environments.find((e) => e.key === `inst:${instanceId}`);
-  if (!target) throw new Error(`未找到实例：${instanceId}`);
+  if (!target) throw new Error(t('bridge.errInstNotFound', { id: instanceId }));
   const rc = mockStore.remoteControlByConfigKey[target.configDirKey] ?? {
     enabled: false,
     hostname: '',
@@ -628,7 +629,7 @@ export async function updateInstanceRemoteControl(
     return invoke<RemoteControlSettings>('update_instance_remote_control', { request });
   }
   const target = mockStore.environments.find((e) => e.key === `inst:${request.instanceId}`);
-  if (!target) throw new Error(`未找到实例：${request.instanceId}`);
+  if (!target) throw new Error(t('bridge.errInstNotFound', { id: request.instanceId }));
   const prev = mockStore.remoteControlByConfigKey[target.configDirKey] ?? {
     enabled: false,
     hostname: '',
@@ -718,7 +719,7 @@ export async function syncInstancePrefs(
     });
   }
   const profile = mockStore.config.instances.find((i) => i.id === instanceId);
-  if (!profile) throw new Error(`未找到实例：${instanceId}`);
+  if (!profile) throw new Error(t('bridge.errInstNotFound', { id: instanceId }));
   const prefs = mockStore.config.globalInstancePrefs ?? defaultMockGlobalPrefs();
   const primary = resolveMockPrimary(mockStore.config);
   const udKey = normalizeMockPath(profile.userDataDir);
@@ -771,7 +772,7 @@ export async function ingestAssetToLibrary(
     });
   }
   const row = mockStore.matrixRows.find((r) => r.id === assetId);
-  if (!row) throw new Error('未找到目标资产');
+  if (!row) throw new Error(t('bridge.errTargetAssetNotFound'));
   applyMockIngest(row);
   return buildMockMatrix(mockStore);
 }
@@ -822,7 +823,7 @@ export async function getConversationDetail(
   const found = mockStore.conversations.find(
     (c) => c.summary.envKey === envKey && c.summary.id === conversationId,
   );
-  if (!found) throw new Error('未找到对应会话记录');
+  if (!found) throw new Error(t('bridge.errConvNotFound'));
   return {
     summary: { ...found.summary },
     messages: found.messages.map((m) => ({ ...m })),
@@ -897,7 +898,7 @@ export async function pickDirectory(defaultPath?: string): Promise<string | null
     const selected = await open({ directory: true, multiple: false, defaultPath });
     return typeof selected === 'string' ? selected : null;
   }
-  const entered = window.prompt('请输入目录路径（浏览器预览模式）：', defaultPath ?? '');
+  const entered = window.prompt(t('dialog.promptDir'), defaultPath ?? '');
   return entered?.trim() ? entered.trim() : null;
 }
 
@@ -906,11 +907,11 @@ export async function pickExecutable(defaultPath?: string): Promise<string | nul
     const selected = await open({
       multiple: false,
       defaultPath,
-      filters: [{ name: '可执行文件', extensions: ['exe'] }],
+      filters: [{ name: t('dialog.exeFilter'), extensions: ['exe'] }],
     });
     return typeof selected === 'string' ? selected : null;
   }
-  const entered = window.prompt('请输入 Antigravity.exe 路径（浏览器预览模式）：', defaultPath ?? '');
+  const entered = window.prompt(t('dialog.promptExe'), defaultPath ?? '');
   return entered?.trim() ? entered.trim() : null;
 }
 
@@ -919,11 +920,11 @@ export async function pickIconFile(defaultPath?: string): Promise<string | null>
     const selected = await open({
       multiple: false,
       defaultPath,
-      filters: [{ name: '图标图片', extensions: ['png', 'ico'] }],
+      filters: [{ name: t('dialog.iconFilter'), extensions: ['png', 'ico'] }],
     });
     return typeof selected === 'string' ? selected : null;
   }
-  const entered = window.prompt('请输入自定义图标路径 (.png / .ico)：', defaultPath ?? '');
+  const entered = window.prompt(t('dialog.promptIcon'), defaultPath ?? '');
   return entered?.trim() ? entered.trim() : null;
 }
 
@@ -984,9 +985,9 @@ export async function focusInstance(instanceId: string): Promise<boolean> {
     return invoke<boolean>('focus_instance', { instanceId });
   }
   const inst = mockStore.config.instances.find((i) => i.id === instanceId);
-  if (!inst) throw new Error('未找到目标实例');
+  if (!inst) throw new Error(t('bridge.errTargetInstNotFound'));
   const running = mockStore.runningByUd[normalizeMockPath(inst.userDataDir)];
-  if (!running) throw new Error('该实例当前未运行');
+  if (!running) throw new Error(t('bridge.errInstNotRunning'));
   return true;
 }
 
@@ -995,7 +996,7 @@ export async function restartInstance(instanceId: string): Promise<InstancesSnap
     return invoke<InstancesSnapshot>('restart_instance', { instanceId });
   }
   const inst = mockStore.config.instances.find((i) => i.id === instanceId);
-  if (!inst) throw new Error('未找到目标实例');
+  if (!inst) throw new Error(t('bridge.errTargetInstNotFound'));
   const key = normalizeMockPath(inst.userDataDir);
   const existing = mockStore.runningByUd[key];
   mockStore.runningByUd[key] = {
@@ -1077,7 +1078,7 @@ export async function pickOpenBundleFile(): Promise<string | null> {
   if (isTauriRuntime()) {
     const selected = await open({
       multiple: false,
-      filters: [{ name: '配置备份包', extensions: ['zip', 'json'] }],
+      filters: [{ name: t('dialog.bundleFilter'), extensions: ['zip', 'json'] }],
     });
     return typeof selected === 'string' ? selected : null;
   }
@@ -1103,7 +1104,7 @@ export async function getAppMetaInfo(): Promise<AppMetaInfo> {
     return invoke<AppMetaInfo>('get_app_meta_info');
   }
   return {
-    appName: 'Antigravity WSL 环境管理器',
+    appName: t('app.title'),
     version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.2.0',
     gitCommit: '29e41b2',
     gitCommitDate: '2026-12-27',
@@ -1124,7 +1125,7 @@ export async function getAppMetaInfo(): Promise<AppMetaInfo> {
 export async function openExternalUrl(url: string): Promise<void> {
   const trimmed = url.trim();
   if (!trimmed || trimmed.length > 4096 || !trimmed.startsWith('https://') || /[\s\x00-\x1f]/.test(trimmed)) {
-    throw new Error('仅允许打开合法的 https:// 外部链接');
+    throw new Error(t('bridge.errInvalidUrl'));
   }
   if (isTauriRuntime()) {
     return invoke<void>('open_external_url', { url: trimmed });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Minimize2, Power, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 interface CloseConfirmModalProps {
   onConfirm: (action: 'minimize-to-tray' | 'exit', remember: boolean) => Promise<void>;
@@ -7,6 +8,7 @@ interface CloseConfirmModalProps {
 }
 
 export function CloseConfirmModal({ onConfirm, onCancel }: CloseConfirmModalProps) {
+  const { t } = useI18n();
   const [choice, setChoice] = useState<'minimize-to-tray' | 'exit'>('minimize-to-tray');
   const [remember, setRemember] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -41,14 +43,14 @@ export function CloseConfirmModal({ onConfirm, onCancel }: CloseConfirmModalProp
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="close-modal-title" onClick={onCancel}>
       <div className="modal-panel" style={{ width: 'min(440px, 100%)' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h3 id="close-modal-title">关闭窗口</h3>
-          <button type="button" className="icon-btn" onClick={onCancel} aria-label="取消">
+          <h3 id="close-modal-title">{t('closeModal.title')}</h3>
+          <button type="button" className="icon-btn" onClick={onCancel} aria-label={t('common.cancel')}>
             <X size={15} />
           </button>
         </div>
 
         <div className="modal-body">
-          <div className="choice-cards" role="radiogroup" aria-label="选择关闭方式">
+          <div className="choice-cards" role="radiogroup" aria-label={t('closeModal.radioAria')}>
             <label className={`choice-card ${choice === 'minimize-to-tray' ? 'selected' : ''}`}>
               <input
                 type="radio"
@@ -58,10 +60,8 @@ export function CloseConfirmModal({ onConfirm, onCancel }: CloseConfirmModalProp
               />
               <Minimize2 size={16} className="choice-card-ic" />
               <div className="choice-card-body">
-                <div className="choice-card-title">最小化到托盘（后台运行）</div>
-                <div className="choice-card-sub">
-                  保留系统托盘常驻图标，持续追踪 WSL 环境切换。Windows 11 默认可能折叠在任务栏右下角「^」溢出区。
-                </div>
+                <div className="choice-card-title">{t('closeModal.minimizeTitle')}</div>
+                <div className="choice-card-sub">{t('closeModal.minimizeSub')}</div>
               </div>
             </label>
 
@@ -74,10 +74,8 @@ export function CloseConfirmModal({ onConfirm, onCancel }: CloseConfirmModalProp
               />
               <Power size={16} className="choice-card-ic danger" />
               <div className="choice-card-body">
-                <div className="choice-card-title">直接退出程序</div>
-                <div className="choice-card-sub">
-                  彻底关闭管理器并移除托盘图标。已运行的 Antigravity 实例不会受到影响。
-                </div>
+                <div className="choice-card-title">{t('closeModal.exitTitle')}</div>
+                <div className="choice-card-sub">{t('closeModal.exitSub')}</div>
               </div>
             </label>
           </div>
@@ -88,14 +86,14 @@ export function CloseConfirmModal({ onConfirm, onCancel }: CloseConfirmModalProp
               checked={remember}
               onChange={(e) => setRemember(e.target.checked)}
             />
-            <span>记住我的选择，下次不再询问</span>
+            <span>{t('closeModal.remember')}</span>
           </label>
-          <div className="hint-line">日后可随时在「设置与备份 → 管理器」中重新调整此选项。</div>
+          <div className="hint-line">{t('closeModal.hint')}</div>
         </div>
 
         <div className="modal-footer">
           <button type="button" className="pill-btn" onClick={onCancel} disabled={submitting}>
-            取消
+            {t('common.cancel')}
           </button>
           <button
             type="button"
@@ -103,7 +101,7 @@ export function CloseConfirmModal({ onConfirm, onCancel }: CloseConfirmModalProp
             onClick={() => void handleSubmit()}
             disabled={submitting}
           >
-            确定
+            {t('common.confirm')}
           </button>
         </div>
       </div>

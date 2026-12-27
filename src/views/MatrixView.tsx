@@ -32,6 +32,7 @@ import { EnvBadge } from '../components/EnvBadge';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { ConfirmActionModal } from '../components/ConfirmActionModal';
 import { GuardHealthBanner } from '../components/GuardHealthBanner';
+import { useI18n, type TranslateFn } from '../i18n';
 
 interface MatrixViewProps {
   matrix: AssetsMatrix;
@@ -46,35 +47,35 @@ interface MatrixViewProps {
   onOpenFolder: (path: string) => Promise<void>;
 }
 
-const ORIGIN_LABEL: Record<AssetOrigin, string> = {
-  library: '总库备份',
-  external: '仅在实例',
-  'auto-sync': '自动同步',
-};
-
-const KIND_SCOPE_LABEL: Record<'all' | AssetKind, string> = {
-  all: '全部',
-  skill: 'Skills',
-  plugin: '插件',
-  mcp: 'MCP',
-  rule: 'Rules',
-  hook: 'Hooks',
-};
-
-function targetEnvHint(env: EnvTarget): string {
-  if (env.kind === 'windows') return env.isolated ? 'Win·隔' : 'Win';
-  if (env.kind === 'isolated-home') return 'Win·隔';
-  return env.isolated ? `${env.distro}·隔` : env.distro;
+function originLabel(origin: AssetOrigin, t: TranslateFn): string {
+  if (origin === 'library') return t('matrix.origin.library');
+  if (origin === 'external') return t('matrix.origin.external');
+  return t('matrix.origin.autoSync');
 }
 
-function formatBundleMeta(row: AssetMatrixRow): string {
+function kindScopeLabel(kind: 'all' | AssetKind, t: TranslateFn): string {
+  if (kind === 'all') return t('matrix.kind.all');
+  if (kind === 'skill') return t('matrix.kind.skill');
+  if (kind === 'plugin') return t('matrix.kind.plugin');
+  if (kind === 'mcp') return t('matrix.kind.mcp');
+  if (kind === 'rule') return t('matrix.kind.rule');
+  return t('matrix.kind.hook');
+}
+
+function targetEnvHint(env: EnvTarget, t: TranslateFn): string {
+  if (env.kind === 'windows') return env.isolated ? t('matrix.envHintWinIso') : t('matrix.envHintWin');
+  if (env.kind === 'isolated-home') return t('matrix.envHintWinIso');
+  return env.isolated ? t('matrix.envHintWslIso', { distro: env.distro }) : env.distro;
+}
+
+function formatBundleMeta(row: AssetMatrixRow, t: TranslateFn): string {
   if (row.kind !== 'plugin' || !row.pluginMeta) return '';
   const parts: string[] = [];
   if (row.pluginMeta.skillCount > 0) parts.push(`${row.pluginMeta.skillCount} Skills`);
   if (row.pluginMeta.mcpCount > 0) parts.push(`${row.pluginMeta.mcpCount} MCP`);
   if (row.pluginMeta.hookCount > 0) parts.push(`${row.pluginMeta.hookCount} Hooks`);
   if (row.pluginMeta.ruleCount > 0) parts.push(`${row.pluginMeta.ruleCount} Rules`);
-  return parts.length > 0 ? `内含 ${parts.join(' · ')}` : '';
+  return parts.length > 0 ? t('matrix.bundleMeta', { parts: parts.join(' · ') }) : '';
 }
 
 function formatBytes(bytes: number): string {
@@ -86,21 +87,22 @@ function rowSubtitle(
   row: AssetMatrixRow,
   activeTarget: EnvTarget | null,
   singleCell: AssetMatrixRow['cells'][string] | undefined,
+  t: TranslateFn,
 ): string {
   if (activeTarget && singleCell?.isSymlink) {
-    return `软链 → ${singleCell.symlinkTarget}`;
+    return t('matrix.subSymlink', { target: singleCell.symlinkTarget });
   }
   if (activeTarget && singleCell?.disabledStaged) {
-    if (row.kind === 'mcp') return '已停用 (disabled: true)';
-    if (row.kind === 'hook') return '已停用 (enabled: false)';
-    if (row.kind === 'rule') return '已无损暂存 (.rules-disabled)';
-    return '已无损暂存 (.skills-disabled)';
+    if (row.kind === 'mcp') return t('matrix.subDisabledMcp');
+    if (row.kind === 'hook') return t('matrix.subDisabledHook');
+    if (row.kind === 'rule') return t('matrix.subStagedRule');
+    return t('matrix.subStagedSkill');
   }
   if (row.kind === 'mcp' && row.mcpMeta?.summary) {
     return row.mcpMeta.summary;
   }
   if (row.kind === 'rule' && row.ruleMeta) {
-    const scope = row.ruleMeta.scope === 'root' ? '全局根规则' : 'rules 目录';
+    const scope = row.ruleMeta.scope === 'root' ? t('matrix.subRootRule') : t('matrix.subRulesDir');
     const preview = row.ruleMeta.preview ? ` · ${row.ruleMeta.preview}` : '';
     return `${scope} (${formatBytes(row.ruleMeta.sizeBytes)})${preview}`;
   }
@@ -108,7 +110,7 @@ function rowSubtitle(
     return row.hookMeta.summary;
   }
   if (row.kind === 'plugin') {
-    const bundle = formatBundleMeta(row);
+    const bundle = formatBundleMeta(row, t);
     if (bundle) return bundle;
   }
   return row.sourcePath;
@@ -135,6 +137,7 @@ export function MatrixView({
   onDismissGuardWarning,
   onOpenFolder,
 }: MatrixViewProps) {
+  const { t } = useI18n();
   const [kindFilter, setKindFilter] = useState<'all' | AssetKind>('all');
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -224,7 +227,7 @@ export function MatrixView({
     });
   }, [matrix.rows, kindFilter, query]);
 
-  const scopeLabel = KIND_SCOPE_LABEL[kindFilter];
+  const scopeLabel = kindScopeLabel(kindFilter, t);
 
   const syncStats = useMemo(() => {
     if (!activeTarget || !syncSourceKey) {
@@ -294,9 +297,13 @@ export function MatrixView({
       const targetName =
         matrix.environments.find((e) => e.key === targetKey)?.label ?? targetKey;
       setPendingConfirm({
-        title: `确认停用 ${scopeLabel}`,
-        description: `将在「${targetName}」中无损停用 ${enabledCountForBatchTarget} 项已启用的 ${scopeLabel}，原配置与密钥均会保留。`,
-        confirmLabel: `停用 ${enabledCountForBatchTarget} 项`,
+        title: t('matrix.confirmDisableTitle', { scope: scopeLabel }),
+        description: t('matrix.confirmDisableDesc', {
+          target: targetName,
+          count: enabledCountForBatchTarget,
+          scope: scopeLabel,
+        }),
+        confirmLabel: t('matrix.confirmDisableBtn', { count: enabledCountForBatchTarget }),
         danger: true,
         action: () => executeBatchForTarget(targetKey, false),
       });
@@ -326,9 +333,9 @@ export function MatrixView({
   function requestRowToggleAll(row: AssetMatrixRow, enabled: boolean) {
     if (!enabled) {
       setPendingConfirm({
-        title: `在所有目标中停用「${row.name}」`,
-        description: '所有实例与环境中该资产都将被无损停用（保留原配置与密钥，随时可重新开启）。',
-        confirmLabel: '全部停用',
+        title: t('matrix.confirmDisableAllTitle', { name: row.name }),
+        description: t('matrix.confirmDisableAllDesc'),
+        confirmLabel: t('matrix.confirmDisableAllBtn'),
         danger: true,
         action: () => executeRowToggleAll(row.id, false),
       });
@@ -359,14 +366,14 @@ export function MatrixView({
       const srcLabel =
         syncCandidates.find((c) => c.key === syncSourceKey)?.label ?? syncSourceKey;
       setPendingConfirm({
-        title: `镜像对齐确认（${scopeLabel}）`,
-        description: `将按「${srcLabel}」的当前状态镜像对齐「${activeTarget.label}」：`,
+        title: t('matrix.confirmMirrorTitle', { scope: scopeLabel }),
+        description: t('matrix.confirmMirrorDesc', { src: srcLabel, target: activeTarget.label }),
         details: [
-          `启用缺少项：${syncStats.willEnable} 项`,
-          `覆盖更新有差异项：${syncStats.willUpdate} 项`,
-          `无损停用「${activeTarget.label}」独有项：${syncStats.willDisable} 项`,
+          t('matrix.confirmMirrorEnable', { count: syncStats.willEnable }),
+          t('matrix.confirmMirrorUpdate', { count: syncStats.willUpdate }),
+          t('matrix.confirmMirrorDisable', { target: activeTarget.label, count: syncStats.willDisable }),
         ],
-        confirmLabel: '确认镜像对齐',
+        confirmLabel: t('matrix.confirmMirrorBtn'),
         danger: true,
         action: executeSyncFromSource,
       });
@@ -399,14 +406,14 @@ export function MatrixView({
           <SegmentedControl
             value={kindFilter}
             onChange={setKindFilter}
-            ariaLabel="筛选资产类型"
+            ariaLabel={t('matrix.filterKindAria')}
             options={[
-              { value: 'all', label: '全部', count: counts.all },
-              { value: 'skill', label: 'Skills', count: counts.skill },
-              { value: 'plugin', label: '插件', count: counts.plugin },
-              { value: 'mcp', label: 'MCP', count: counts.mcp },
-              { value: 'rule', label: 'Rules', count: counts.rule },
-              { value: 'hook', label: 'Hooks', count: counts.hook },
+              { value: 'all', label: t('matrix.kind.all'), count: counts.all },
+              { value: 'skill', label: t('matrix.kind.skill'), count: counts.skill },
+              { value: 'plugin', label: t('matrix.kind.plugin'), count: counts.plugin },
+              { value: 'mcp', label: t('matrix.kind.mcp'), count: counts.mcp },
+              { value: 'rule', label: t('matrix.kind.rule'), count: counts.rule },
+              { value: 'hook', label: t('matrix.kind.hook'), count: counts.hook },
             ]}
           />
         </div>
@@ -415,7 +422,7 @@ export function MatrixView({
             <Search size={13} />
             <input
               type="search"
-              placeholder="搜索名称、命令或摘要"
+              placeholder={t('matrix.searchPlaceholder')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -424,7 +431,7 @@ export function MatrixView({
       </div>
 
       {/* Instance-first target switcher */}
-      <div className="target-strip" role="tablist" aria-label="目标实例或环境">
+      <div className="target-strip" role="tablist" aria-label={t('matrix.targetStripAria')}>
         <button
           type="button"
           role="tab"
@@ -433,7 +440,7 @@ export function MatrixView({
           onClick={() => setActiveTargetKey('compare')}
         >
           <Layers size={13} />
-          <span>对比矩阵</span>
+          <span>{t('matrix.compareTab')}</span>
         </button>
 
         {instanceTargets.map((env) => (
@@ -448,7 +455,7 @@ export function MatrixView({
           >
             <span className={`target-dot ${env.running ? 'live' : ''}`} />
             <span>{env.label}</span>
-            <span className="target-env-tag">{targetEnvHint(env)}</span>
+            <span className="target-env-tag">{targetEnvHint(env, t)}</span>
           </button>
         ))}
 
@@ -492,11 +499,11 @@ export function MatrixView({
                   value={syncSourceKey}
                   onChange={(e) => setSyncSourceKey(e.target.value)}
                   disabled={batchBusy}
-                  aria-label="选择同步源实例"
+                  aria-label={t('matrix.selectSyncSourceAria')}
                 >
                   {syncCandidates.map((c) => (
                     <option key={c.key} value={c.key}>
-                      从 {c.label} 同步
+                      {t('matrix.syncFromOption', { label: c.label })}
                     </option>
                   ))}
                 </select>
@@ -504,10 +511,10 @@ export function MatrixView({
                   variant="compact"
                   value={syncMode}
                   onChange={setSyncMode}
-                  ariaLabel="同步模式"
+                  ariaLabel={t('matrix.syncModeAria')}
                   options={[
-                    { value: 'merge', label: '合并' },
-                    { value: 'mirror', label: '镜像' },
+                    { value: 'merge', label: t('matrix.syncMerge') },
+                    { value: 'mirror', label: t('matrix.syncMirror') },
                   ]}
                 />
                 <button
@@ -517,11 +524,15 @@ export function MatrixView({
                   onClick={requestSyncFromSource}
                   title={
                     syncMode === 'merge'
-                      ? `增量合并：启用缺少项 ${syncStats.willEnable}，更新差异项 ${syncStats.willUpdate}（保留本实例独有项）`
-                      : `镜像对齐：启用 ${syncStats.willEnable}，更新 ${syncStats.willUpdate}，停用独有项 ${syncStats.willDisable}`
+                      ? t('matrix.syncMergeTip', { enable: syncStats.willEnable, update: syncStats.willUpdate })
+                      : t('matrix.syncMirrorTip', {
+                          enable: syncStats.willEnable,
+                          update: syncStats.willUpdate,
+                          disable: syncStats.willDisable,
+                        })
                   }
                 >
-                  <CopyCheck size={13} /> 同步
+                  <CopyCheck size={13} /> {t('common.sync')}
                   {(syncStats.willEnable + syncStats.willUpdate > 0 ||
                     (syncMode === 'mirror' && syncStats.willDisable > 0)) && (
                     <span className="hint-line tabular">
@@ -542,7 +553,7 @@ export function MatrixView({
               disabled={batchBusy || filteredRows.length === 0}
               onClick={() => requestBatchForTarget(activeTarget.key, true)}
             >
-              <Power size={13} /> 全启 {scopeLabel} ({filteredRows.length})
+              <Power size={13} /> {t('matrix.enableAllScope', { scope: scopeLabel, count: filteredRows.length })}
             </button>
             <button
               type="button"
@@ -550,14 +561,14 @@ export function MatrixView({
               disabled={batchBusy || filteredRows.length === 0}
               onClick={() => requestBatchForTarget(activeTarget.key, false)}
             >
-              <PowerOff size={13} /> 全停 {scopeLabel} ({filteredRows.length})
+              <PowerOff size={13} /> {t('matrix.disableAllScope', { scope: scopeLabel, count: filteredRows.length })}
             </button>
             <button
               type="button"
               className="icon-btn"
               onClick={() => void onOpenFolder(activeTarget.configPath)}
-              title="打开该实例配置目录"
-              aria-label="打开配置目录"
+              title={t('matrix.openConfigDirTip')}
+              aria-label={t('matrix.openConfigDirAria')}
             >
               <FolderOpen size={14} />
             </button>
@@ -567,7 +578,9 @@ export function MatrixView({
         <div className="target-action-bar">
           <div className="target-action-meta">
             <span className="note" style={{ fontSize: 12, color: 'var(--muted)' }}>
-              默认 WSL Skill 挂载：{defaultWslMountMode === 'symlink' ? '软链' : '实体复制'}
+              {t('matrix.defaultMountHint', {
+                mode: defaultWslMountMode === 'symlink' ? t('common.symlink') : t('matrix.mountCopyFull'),
+              })}
             </span>
             {counts.external > 0 && (
               <button
@@ -575,9 +588,9 @@ export function MatrixView({
                 className="pill-btn ring sm"
                 disabled={batchBusy}
                 onClick={() => void runIngestAllExternal()}
-                title="将所有仅在实例中的资产复制收纳进独立总库，方便跨环境复用与 ZIP 备份"
+                title={t('matrix.ingestAllTip')}
               >
-                <ArchiveRestore size={13} /> 全部入库 ({counts.external})
+                <ArchiveRestore size={13} /> {t('matrix.ingestAllBtn', { count: counts.external })}
               </button>
             )}
           </div>
@@ -588,11 +601,11 @@ export function MatrixView({
                 value={batchTargetKey}
                 onChange={(e) => setBatchTargetKey(e.target.value)}
                 disabled={batchBusy}
-                aria-label="选择批量操作目标"
+                aria-label={t('matrix.selectBatchTargetAria')}
               >
                 {matrix.environments.map((env) => (
                   <option key={env.key} value={env.key}>
-                    {env.label} ({targetEnvHint(env)})
+                    {env.label} ({targetEnvHint(env, t)})
                   </option>
                 ))}
               </select>
@@ -602,7 +615,7 @@ export function MatrixView({
                 disabled={batchBusy || filteredRows.length === 0 || !batchTargetKey}
                 onClick={() => requestBatchForTarget(batchTargetKey, true)}
               >
-                <Power size={13} /> 全启 ({filteredRows.length})
+                <Power size={13} /> {t('matrix.enableAllShort', { count: filteredRows.length })}
               </button>
               <button
                 type="button"
@@ -610,7 +623,7 @@ export function MatrixView({
                 disabled={batchBusy || filteredRows.length === 0 || !batchTargetKey}
                 onClick={() => requestBatchForTarget(batchTargetKey, false)}
               >
-                <PowerOff size={13} /> 全停 ({filteredRows.length})
+                <PowerOff size={13} /> {t('matrix.disableAllShort', { count: filteredRows.length })}
               </button>
             </div>
           )}
@@ -627,19 +640,19 @@ export function MatrixView({
         <div className="notice-bar info">
           <i className="dot" />
           <span>
-            当前与 {activeTarget.sharedWith.join('、')} 共享同一份物理配置；变更会联动生效。如需独立配置，请在「实例与环境」为对应实例开启多开隔离。
+            {t('matrix.sharedNotice', { names: activeTarget.sharedWith.join(t('guard.joinSep')) })}
           </span>
         </div>
       )}
 
       <div className="section-head">
-        <h2>{activeTarget ? `${activeTarget.label} · 资产与配置` : '非侵入式资产总库'}</h2>
+        <h2>{activeTarget ? t('matrix.sectionTarget', { label: activeTarget.label }) : t('matrix.sectionLibrary')}</h2>
         <span className="note">{filteredRows.length}</span>
       </div>
 
       <div className="list">
         {filteredRows.length === 0 ? (
-          <div className="empty-state">没有匹配的 Skills、插件、MCP、Rules 或 Hooks。</div>
+          <div className="empty-state">{t('matrix.empty')}</div>
         ) : (
           filteredRows.map((row) => {
             const isOpen = expandedId === row.id;
@@ -663,7 +676,7 @@ export function MatrixView({
                 syncSourceCell.contentHash &&
                 singleCell.contentHash !== syncSourceCell.contentHash,
             );
-            const subText = rowSubtitle(row, activeTarget, singleCell);
+            const subText = rowSubtitle(row, activeTarget, singleCell, t);
 
             return (
               <div className="list-item" key={row.id}>
@@ -690,7 +703,7 @@ export function MatrixView({
                       )}
                       {row.kind === 'rule' && row.ruleMeta && (
                         <span className="origin-chip library">
-                          {row.ruleMeta.scope === 'root' ? '全局规则' : 'Rule'}
+                          {row.ruleMeta.scope === 'root' ? t('matrix.ruleChipRoot') : t('matrix.ruleChipDir')}
                         </span>
                       )}
                       {row.kind === 'hook' &&
@@ -700,13 +713,13 @@ export function MatrixView({
                           </span>
                         ))}
                       <span className={`origin-chip ${row.origin}`}>
-                        {ORIGIN_LABEL[row.origin]}
+                        {originLabel(row.origin, t)}
                       </span>
                       {row.name === 'agy-powertools' && (
                         <span className="origin-chip library">Win / WSL</span>
                       )}
                       {hasContentDiff && (
-                        <span className="diff-chip">内容有差异</span>
+                        <span className="diff-chip">{t('matrix.diffChip')}</span>
                       )}
                     </div>
                     <div className="row-sub">
@@ -724,9 +737,9 @@ export function MatrixView({
                               activeTarget && singleEnabled ? activeTarget.key : undefined,
                             );
                           }}
-                          title="复制收纳进总库（不动原目录），便于跨环境复用与 ZIP 备份"
+                          title={t('matrix.ingestTip')}
                         >
-                          收纳进总库
+                          {t('matrix.ingestBtn')}
                         </button>
                       )}
                       {hasContentDiff && activeTarget && (
@@ -745,9 +758,9 @@ export function MatrixView({
                               sourceEnvKey: syncSourceKey,
                             });
                           }}
-                          title="用当前所选源实例的内容覆盖更新该目标"
+                          title={t('matrix.overwriteTip')}
                         >
-                          <RefreshCw size={11} /> 覆盖更新
+                          <RefreshCw size={11} /> {t('matrix.overwriteBtn')}
                         </button>
                       )}
                     </div>
@@ -768,8 +781,8 @@ export function MatrixView({
                             })
                           }
                           options={[
-                            { value: 'symlink', label: '软链' },
-                            { value: 'copy', label: '复制' },
+                            { value: 'symlink', label: t('common.symlink') },
+                            { value: 'copy', label: t('common.copy') },
                           ]}
                         />
                       )}
@@ -794,7 +807,7 @@ export function MatrixView({
                         type="button"
                         className={`row-chev ${isOpen ? 'open' : ''}`}
                         onClick={() => setExpandedId(isOpen ? null : row.id)}
-                        aria-label={isOpen ? '收起详情' : '展开详情'}
+                        aria-label={isOpen ? t('matrix.collapseDetail') : t('matrix.expandDetail')}
                       >
                         <ChevronRight size={15} />
                       </button>
@@ -814,7 +827,15 @@ export function MatrixView({
                             type="button"
                             disabled={isBusy}
                             className={`env-toggle-chip ${enabled ? 'on' : ''} ${isBusy ? 'busy' : ''}`}
-                            title={`${row.name} · ${env.label} (${targetEnvHint(env)})：点击${enabled ? '无损停用' : '启用'}${env.sharedWith.length ? ` · 与 ${env.sharedWith.join(', ')} 共享` : ''}`}
+                            title={t('matrix.chipTip', {
+                              name: row.name,
+                              env: env.label,
+                              hint: targetEnvHint(env, t),
+                              action: enabled ? t('matrix.chipActionDisable') : t('matrix.chipActionEnable'),
+                              shared: env.sharedWith.length
+                                ? t('matrix.chipSharedSuffix', { names: env.sharedWith.join(', ') })
+                                : '',
+                            })}
                             onClick={() =>
                               void runCellToggle({
                                 assetId: row.id,
@@ -828,7 +849,7 @@ export function MatrixView({
                             <span>{env.label}</span>
                             {showMode && (
                               <span className="mode-tag">
-                                {mode === 'symlink' ? '链' : '复'}
+                                {mode === 'symlink' ? t('common.symlinkShort') : t('common.copyShort')}
                               </span>
                             )}
                           </button>
@@ -839,7 +860,7 @@ export function MatrixView({
                         type="button"
                         className={`row-chev ${isOpen ? 'open' : ''}`}
                         onClick={() => setExpandedId(isOpen ? null : row.id)}
-                        aria-label={isOpen ? '收起详情' : '展开详情'}
+                        aria-label={isOpen ? t('matrix.collapseDetail') : t('matrix.expandDetail')}
                       >
                         <ChevronRight size={15} />
                       </button>
@@ -855,29 +876,31 @@ export function MatrixView({
                         (row.mcpMeta.envKeys.length > 0 || row.mcpMeta.headerKeys.length > 0) && (
                           <div className="hint-line mono" style={{ paddingBottom: 4 }}>
                             {row.mcpMeta.envKeys.length > 0 && (
-                              <span>环境变量：{row.mcpMeta.envKeys.join(', ')}</span>
+                              <span>{t('matrix.mcpEnvKeys', { keys: row.mcpMeta.envKeys.join(', ') })}</span>
                             )}
                             {row.mcpMeta.envKeys.length > 0 &&
                               row.mcpMeta.headerKeys.length > 0 && <span> · </span>}
                             {row.mcpMeta.headerKeys.length > 0 && (
-                              <span>请求头：{row.mcpMeta.headerKeys.join(', ')}</span>
+                              <span>{t('matrix.mcpHeaderKeys', { keys: row.mcpMeta.headerKeys.join(', ') })}</span>
                             )}
-                            <span>（值已在预览中脱敏，磁盘原样保留）</span>
+                            <span>{t('matrix.mcpMaskedHint')}</span>
                           </div>
                         )}
                       {row.kind === 'hook' && row.hookMeta && (
                         <div className="hint-line mono" style={{ paddingBottom: 4 }}>
-                          触发事件：{row.hookMeta.events.join(', ') || '未识别'} · 命令预览：
-                          {row.hookMeta.summary || '（空）'}
+                          {t('matrix.hookPreview', {
+                            events: row.hookMeta.events.join(', ') || t('matrix.hookUnknownEvent'),
+                            summary: row.hookMeta.summary || t('matrix.hookEmptySummary'),
+                          })}
                         </div>
                       )}
                       {row.kind === 'plugin' && row.pluginMeta && (
                         <div className="bundle-meta" style={{ paddingBottom: 4 }}>
-                          {formatBundleMeta(row) || '插件包内未检测到附加 Skills / MCP / Hooks / Rules'}
+                          {formatBundleMeta(row, t) || t('matrix.bundleEmpty')}
                         </div>
                       )}
                       <div className="row-bulk-head">
-                        <span className="hint-line">跨实例快速操作</span>
+                        <span className="hint-line">{t('matrix.bulkActionsTitle')}</span>
                         <div style={{ display: 'flex', gap: 10 }}>
                           {row.origin === 'library' && activeTarget && singleEnabled && (
                             <button
@@ -885,9 +908,9 @@ export function MatrixView({
                               className="text-btn accent"
                               disabled={batchBusy}
                               onClick={() => void onIngest(row.id, activeTarget.key)}
-                              title="将当前实例中已修改的版本写回独立总库"
+                              title={t('matrix.refreshLibraryTip')}
                             >
-                              刷新总库
+                              {t('matrix.refreshLibrary')}
                             </button>
                           )}
                           <button
@@ -896,7 +919,7 @@ export function MatrixView({
                             disabled={batchBusy}
                             onClick={() => requestRowToggleAll(row, true)}
                           >
-                            所有目标启用
+                            {t('matrix.enableEverywhere')}
                           </button>
                           <button
                             type="button"
@@ -904,7 +927,7 @@ export function MatrixView({
                             disabled={batchBusy}
                             onClick={() => requestRowToggleAll(row, false)}
                           >
-                            所有目标停用
+                            {t('matrix.disableEverywhere')}
                           </button>
                         </div>
                       </div>
@@ -926,7 +949,7 @@ export function MatrixView({
                               />
                               {env.sharedWith.length > 0 && (
                                 <span className="hint-line">
-                                  共享：{env.sharedWith.join('、')}
+                                  {t('matrix.sharedInline', { names: env.sharedWith.join(t('guard.joinSep')) })}
                                 </span>
                               )}
                               <span
@@ -937,17 +960,17 @@ export function MatrixView({
                                   ? `→ ${cell.symlinkTarget}`
                                   : cell?.disabledStaged
                                     ? row.kind === 'mcp'
-                                      ? '已停用 (disabled: true)'
+                                      ? t('matrix.subDisabledMcp')
                                       : row.kind === 'hook'
-                                        ? '已停用 (enabled: false)'
+                                        ? t('matrix.subDisabledHook')
                                         : row.kind === 'rule'
-                                          ? '已暂存 (.rules-disabled)'
-                                          : '已暂存 (.skills-disabled)'
+                                          ? t('matrix.subStagedRuleShort')
+                                          : t('matrix.subStagedSkillShort')
                                     : cell?.managedByExternal
-                                      ? '仅在实例中'
+                                      ? t('matrix.stateExternalOnly')
                                       : enabled
-                                        ? '已启用'
-                                        : '未启用'}
+                                        ? t('matrix.stateEnabled')
+                                        : t('matrix.stateDisabled')}
                               </span>
                             </div>
 
@@ -965,8 +988,8 @@ export function MatrixView({
                                     })
                                   }
                                   options={[
-                                    { value: 'symlink', label: '软链' },
-                                    { value: 'copy', label: '复制' },
+                                    { value: 'symlink', label: t('common.symlink') },
+                                    { value: 'copy', label: t('common.copy') },
                                   ]}
                                 />
                               )}
@@ -1002,7 +1025,7 @@ export function MatrixView({
 
       {(kindFilter === 'mcp' || kindFilter === 'hook' || kindFilter === 'rule') && (
         <div className="matrix-footnote">
-          提示：由插件内置提供的 {KIND_SCOPE_LABEL[kindFilter]} 随插件启停联动，请在「插件」分类中统一开关。
+          {t('matrix.footnote', { scope: kindScopeLabel(kindFilter, t) })}
         </div>
       )}
 

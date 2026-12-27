@@ -43,6 +43,7 @@ import { SegmentedControl } from '../components/SegmentedControl';
 import { InstanceModal, type DefaultIsolationPrefs } from '../components/InstanceModal';
 import { DeleteInstanceModal } from '../components/DeleteInstanceModal';
 import { ConfirmActionModal } from '../components/ConfirmActionModal';
+import { localizeDriftLabel, useI18n } from '../i18n';
 
 interface InstancesViewProps {
   snapshot: InstancesSnapshot;
@@ -91,6 +92,7 @@ function InlineInstanceEditor({
   onRemoteControlSaved?: (message: string) => void;
   onRequestDelete: () => void;
 }) {
+  const { t } = useI18n();
   const [name, setName] = useState(profile.name);
   const [preferredDistro, setPreferredDistro] = useState(profile.preferredDistro);
   const [envPolicy, setEnvPolicy] = useState<EnvPolicy>(profile.envPolicy);
@@ -176,13 +178,13 @@ function InlineInstanceEditor({
       onNotify?.(
         exists
           ? target === 'desktop'
-            ? '已移除桌面快捷方式'
-            : '已移除开始菜单快捷方式'
+            ? t('editor.shortcutRemovedDesktop')
+            : t('editor.shortcutRemovedStartMenu')
           : target === 'desktop'
             ? profile.iconMode === 'none'
-              ? '已创建桌面快捷方式'
-              : '已创建桌面快捷方式（按实例图标样式生成）'
-            : '已添加到开始菜单',
+              ? t('editor.shortcutCreatedDesktop')
+              : t('editor.shortcutCreatedDesktopStyled')
+            : t('editor.shortcutCreatedStartMenu'),
         'info',
       );
     } catch (err) {
@@ -240,9 +242,13 @@ function InlineInstanceEditor({
     try {
       const res = await syncInstancePrefs(profile.id, templateId);
       setPrefsStatus(res.status);
-      const parts = [templateId ? `已同步全局基线并继承 ${res.inheritedKeys} 项通用偏好` : '已对齐全局基线'];
-      if (res.runningNeedRestart) parts.push('重启该实例后生效');
-      onNotify?.(parts.join('，'), 'info');
+      const parts = [
+        templateId
+          ? t('editor.prefsSyncedInherited', { count: res.inheritedKeys })
+          : t('editor.prefsSyncedBaseline'),
+      ];
+      if (res.runningNeedRestart) parts.push(t('editor.prefsNeedRestart'));
+      onNotify?.(parts.join(t('guard.joinSep') === '、' ? '，' : ', '), 'info');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setPrefsError(msg);
@@ -335,8 +341,8 @@ function InlineInstanceEditor({
         setRcHostname(updatedRc.hostname);
         onRemoteControlSaved?.(
           updatedRc.enabled
-            ? `已开启远程控制（${updatedRc.hostname || profile.name}），重启对应实例后生效`
-            : '已关闭该实例远程控制被控端，重启对应实例后生效',
+            ? t('editor.rcSavedOn', { name: updatedRc.hostname || profile.name })
+            : t('editor.rcSavedOff'),
         );
       }
     } catch (err) {
@@ -349,35 +355,35 @@ function InlineInstanceEditor({
   return (
     <div className="exp-body">
       <div className="exp-grid">
-        <span className="exp-label">名称</span>
+        <span className="exp-label">{t('editor.name')}</span>
         <input className="field-input" value={name} onChange={(e) => setName(e.target.value)} />
 
-        <span className="exp-label">目标环境</span>
+        <span className="exp-label">{t('editor.targetEnv')}</span>
         <select
           className="field-select"
           value={preferredDistro}
           onChange={(e) => setPreferredDistro(e.target.value)}
         >
-          <option value="">本地 Windows</option>
+          <option value="">{t('common.localWindows')}</option>
           {distroOptions.map((d) => (
             <option key={d} value={d}>WSL: {d}</option>
           ))}
         </select>
 
-        <span className="exp-label">切换策略</span>
+        <span className="exp-label">{t('editor.policy')}</span>
         <div>
           <SegmentedControl
             variant="compact"
             value={envPolicy}
             onChange={setEnvPolicy}
             options={[
-              { value: 'auto-follow', label: '自动跟随' },
-              { value: 'locked', label: '锁定环境' },
+              { value: 'auto-follow', label: t('instModal.policyAuto') },
+              { value: 'locked', label: t('instModal.policyLocked') },
             ]}
           />
         </div>
 
-        <span className="exp-label">User Data</span>
+        <span className="exp-label">{t('editor.userData')}</span>
         <div className="inline-path">
           <input
             className="field-input mono"
@@ -387,7 +393,7 @@ function InlineInstanceEditor({
           <button
             type="button"
             className="browse-btn"
-            title="浏览目录"
+            title={t('common.browseDir')}
             onClick={async () => {
               const p = await pickDirectory(userDataDir || profilesRoot);
               if (p) setUserDataDir(p);
@@ -397,7 +403,7 @@ function InlineInstanceEditor({
           </button>
         </div>
 
-        <span className="exp-label">多开隔离</span>
+        <span className="exp-label">{t('editor.isolation')}</span>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <label className="check-row exp-check-top">
             <input
@@ -405,7 +411,7 @@ function InlineInstanceEditor({
               checked={isolateHome}
               onChange={(e) => setIsolateHome(e.target.checked)}
             />
-            <span>启用多开隔离（可自选下方隔离项）</span>
+            <span>{t('editor.isolateToggle')}</span>
           </label>
           {isolateHome && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingLeft: 20 }}>
@@ -415,7 +421,7 @@ function InlineInstanceEditor({
                   checked={isolateConfig}
                   onChange={(e) => setIsolateConfig(e.target.checked)}
                 />
-                <span>隔离插件与 Skills 配置（.gemini/config）</span>
+                <span>{t('instModal.isolateConfig')}</span>
               </label>
               <label className="check-row">
                 <input
@@ -423,11 +429,11 @@ function InlineInstanceEditor({
                   checked={isolateConversations}
                   onChange={(e) => setIsolateConversations(e.target.checked)}
                 />
-                <span>隔离会话记录与产物（.gemini/antigravity）</span>
+                <span>{t('instModal.isolateConversations')}</span>
               </label>
               {!isolateConfig && !isolateConversations && (
                 <span className="hint-line">
-                  未选择隔离项，仅隔离窗口 User Data（登录态与窗口状态）。
+                  {t('instModal.isolateNoneHint')}
                 </span>
               )}
               {needsIsolatedDir && isWsl && (
@@ -436,10 +442,10 @@ function InlineInstanceEditor({
                     className="field-input mono"
                     value={wslHomeDir}
                     onChange={(e) => setWslHomeDir(e.target.value)}
-                    placeholder="留空自动使用 ~/.agy-instances/<实例ID>"
+                    placeholder={t('instModal.wslHomePlaceholder')}
                   />
                   <span className="hint-line">
-                    通过 WSLENV 透传对应环境变量，不改动发行版 ~/.bashrc 与 ~/.ssh。
+                    {t('instModal.isolateWslHint')}
                   </span>
                 </>
               )}
@@ -450,12 +456,12 @@ function InlineInstanceEditor({
                       className="field-input mono"
                       value={homeDir}
                       onChange={(e) => setHomeDir(e.target.value)}
-                      placeholder="Windows 隔离 Home 目录"
+                      placeholder={t('instModal.winHomePlaceholder')}
                     />
                     <button
                       type="button"
                       className="browse-btn"
-                      title="浏览目录"
+                      title={t('common.browseDir')}
                       onClick={async () => {
                         const p = await pickDirectory(homeDir || profilesRoot);
                         if (p) setHomeDir(p);
@@ -471,7 +477,7 @@ function InlineInstanceEditor({
                         checked={isolateUserProfile}
                         onChange={(e) => setIsolateUserProfile(e.target.checked)}
                       />
-                      <span className="warn-line">同时隔离 USERPROFILE（推荐）</span>
+                      <span className="warn-line">{t('editor.isolateUserProfileShort')}</span>
                     </label>
                   )}
                 </>
@@ -480,20 +486,24 @@ function InlineInstanceEditor({
           )}
         </div>
 
-        <span className="exp-label">全局基线</span>
+        <span className="exp-label">{t('editor.baseline')}</span>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {prefsLoading ? (
-            <span className="hint-line">正在读取全局基线同步状态…</span>
+            <span className="hint-line">{t('editor.baselineLoading')}</span>
           ) : prefsStatus ? (
             <>
               <div className="inline-sync-bar">
                 {prefsStatus.isPrimary && (
-                  <span className="sync-pill primary-tag">基准主实例</span>
+                  <span className="sync-pill primary-tag">{t('editor.primaryTag')}</span>
                 )}
                 <span className={`sync-pill ${prefsStatus.aligned ? 'ok' : 'drift'}`}>
                   {prefsStatus.aligned
-                    ? '已与全局同步'
-                    : `与全局有差异：${prefsStatus.driftLabels.join('、')}`}
+                    ? t('editor.aligned')
+                    : t('editor.drifted', {
+                        items: prefsStatus.driftLabels
+                          .map((d) => localizeDriftLabel(d, t))
+                          .join(t('guard.joinSep')),
+                      })}
                 </span>
                 <button
                   type="button"
@@ -501,12 +511,12 @@ function InlineInstanceEditor({
                   disabled={prefsSyncing}
                   onClick={() => void handleSyncPrefs(null)}
                 >
-                  {prefsSyncing ? '同步中…' : '同步全局基线'}
+                  {prefsSyncing ? t('common.syncing') : t('editor.syncBaseline')}
                 </button>
               </div>
               {otherInstances.length > 0 && (
                 <div className="inline-sync-bar">
-                  <span className="hint-line">从</span>
+                  <span className="hint-line">{t('editor.fromLabel')}</span>
                   <select
                     className="field-select compact-select"
                     value={prefSourceId}
@@ -525,13 +535,13 @@ function InlineInstanceEditor({
                     disabled={prefsSyncing || !prefSourceId}
                     onClick={() => void handleSyncPrefs(prefSourceId)}
                   >
-                    同步通用偏好
+                    {t('editor.syncPrefsFromSource')}
                   </button>
                 </div>
               )}
               {prefsStatus.sharedConfigWith.length > 0 && (
                 <span className="hint-line">
-                  与 {prefsStatus.sharedConfigWith.join('、')} 共享同一份 config.json，通知与通用偏好会同步生效。
+                  {t('editor.sharedConfig', { names: prefsStatus.sharedConfigWith.join(t('guard.joinSep')) })}
                 </span>
               )}
             </>
@@ -539,10 +549,10 @@ function InlineInstanceEditor({
           {prefsError && <span className="warn-line">{prefsError}</span>}
         </div>
 
-        <span className="exp-label">远程控制</span>
+        <span className="exp-label">{t('editor.rcLabel')}</span>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {rcLoading ? (
-            <span className="hint-line">正在读取该实例的 config.json…</span>
+            <span className="hint-line">{t('editor.rcLoading')}</span>
           ) : (
             <>
               <label className="check-row">
@@ -551,38 +561,38 @@ function InlineInstanceEditor({
                   checked={rcEnabled}
                   onChange={(e) => setRcEnabled(e.target.checked)}
                 />
-                <span>允许作为远程控制被控端（remoteControlEnabled）</span>
+                <span>{t('editor.rcEnable')}</span>
               </label>
               <div className="inline-path">
                 <input
                   className="field-input mono"
                   value={rcHostname}
                   onChange={(e) => setRcHostname(e.target.value)}
-                  placeholder="远端显示设备名（如 Win-主力 / WSL-Arch）"
+                  placeholder={t('editor.rcPlaceholder')}
                 />
                 <button
                   type="button"
                   className="pill-btn sm"
                   onClick={() => setRcHostname(name.trim() || profile.name)}
-                  title="将实例名称填入设备名"
+                  title={t('editor.rcSameAsNameTip')}
                 >
-                  同实例名
+                  {t('editor.rcSameAsName')}
                 </button>
               </div>
               {rcMeta && rcMeta.sharedWith.length > 0 && (
                 <span className="hint-line">
-                  与 {rcMeta.sharedWith.join('、')} 共享同一份 config.json，修改会同步生效。
+                  {t('editor.rcShared', { names: rcMeta.sharedWith.join(t('guard.joinSep')) })}
                 </span>
               )}
               <span className="hint-line">
-                保存后重启对应 Antigravity 实例生效；设备名用于在手机/网页端与多实例间一眼区分。
+                {t('editor.rcHint')}
               </span>
             </>
           )}
           {rcError && <span className="warn-line">{rcError}</span>}
         </div>
 
-        <span className="exp-label">窗口图标</span>
+        <span className="exp-label">{t('instModal.iconLabel')}</span>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="icon-mode-row">
             <IconPreviewBox
@@ -594,12 +604,12 @@ function InlineInstanceEditor({
               variant="compact"
               value={iconMode}
               onChange={setIconMode}
-              ariaLabel="窗口图标模式"
+              ariaLabel={t('instModal.iconModeAria')}
               options={[
-                { value: 'none', label: '原版无角标' },
-                { value: 'auto', label: '自动角标' },
-                { value: 'custom-badge', label: '自定义角标' },
-                { value: 'custom-full', label: '替换整图' },
+                { value: 'none', label: t('instModal.iconNone') },
+                { value: 'auto', label: t('instModal.iconAuto') },
+                { value: 'custom-badge', label: t('instModal.iconCustomBadge') },
+                { value: 'custom-full', label: t('instModal.iconCustomFull') },
               ]}
             />
           </div>
@@ -609,12 +619,12 @@ function InlineInstanceEditor({
                 className="field-input mono"
                 value={iconPath}
                 onChange={(e) => setIconPath(e.target.value)}
-                placeholder="选择本地 .png 或 .ico 图片"
+                placeholder={t('instModal.iconPathPlaceholder')}
               />
               <button
                 type="button"
                 className="browse-btn"
-                title="选择图标图片"
+                title={t('instModal.iconPickTitle')}
                 onClick={async () => {
                   const p = await pickIconFile(iconPath);
                   if (p) setIconPath(p);
@@ -626,16 +636,16 @@ function InlineInstanceEditor({
           )}
           <span className="hint-line">
             {iconMode === 'none'
-              ? '保持 Antigravity 原版图标，不叠加角标（运行窗口与快捷方式均使用原版图标）。'
+              ? t('editor.iconHintNone')
               : iconMode === 'auto'
-                ? '自动识别 Windows / Arch / Ubuntu / Fedora / Kali / openSUSE / Alpine 等发行版 Logo，贴在原图标右下角。'
+                ? t('editor.iconHintAuto')
                 : iconMode === 'custom-badge'
-                  ? '将所选 .png / .ico 图片裁成圆形徽章，贴在原图标右下角。'
-                  : '使用所选 .png / .ico 图片完整替换该实例的窗口与快捷方式图标。'}
+                  ? t('editor.iconHintBadge')
+                  : t('editor.iconHintFull')}
           </span>
         </div>
 
-        <span className="exp-label">快捷方式</span>
+        <span className="exp-label">{t('editor.shortcuts')}</span>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div className="inline-sync-bar">
             <button
@@ -644,7 +654,9 @@ function InlineInstanceEditor({
               disabled={shortcutBusy || !shortcutStatus}
               onClick={() => void toggleShortcut('desktop')}
             >
-              {shortcutStatus?.desktopExists ? '移除桌面快捷方式' : '创建桌面快捷方式'}
+              {shortcutStatus?.desktopExists
+                ? t('editor.removeDesktopShortcut')
+                : t('editor.createDesktopShortcut')}
             </button>
             <button
               type="button"
@@ -652,13 +664,15 @@ function InlineInstanceEditor({
               disabled={shortcutBusy || !shortcutStatus}
               onClick={() => void toggleShortcut('start-menu')}
             >
-              {shortcutStatus?.startMenuExists ? '移除开始菜单' : '添加到开始菜单'}
+              {shortcutStatus?.startMenuExists
+                ? t('editor.removeStartMenu')
+                : t('editor.addStartMenu')}
             </button>
             {shortcutStatus?.startMenuExists && (
               <button
                 type="button"
                 className="icon-btn"
-                title="打开开始菜单快捷方式目录"
+                title={t('editor.openStartMenuDir')}
                 onClick={() => {
                   const dir = shortcutStatus.startMenuPath.replace(/[\\/][^\\/]+$/, '');
                   void openPathInExplorer(dir);
@@ -669,21 +683,21 @@ function InlineInstanceEditor({
             )}
           </div>
           <span className="hint-line">
-            添加到开始菜单后，按 Win 键搜索实例名并右键即可固定到「开始」屏幕或任务栏。
+            {t('editor.shortcutsHint')}
           </span>
         </div>
       </div>
 
       <div className="exp-foot">
         <button type="button" className="text-btn" style={{ color: 'var(--red)' }} onClick={onRequestDelete}>
-          <Trash2 size={13} /> 移除实例
+          <Trash2 size={13} /> {t('editor.removeInstance')}
         </button>
         <div className="exp-foot-right">
           {isDirty && (
             <>
-              <span className="dirty-pill">有未保存更改</span>
+              <span className="dirty-pill">{t('common.unsavedChanges')}</span>
               <button type="button" className="pill-btn sm" onClick={handleReset} disabled={saving}>
-                还原
+                {t('common.discard')}
               </button>
             </>
           )}
@@ -693,7 +707,7 @@ function InlineInstanceEditor({
             onClick={handleSubmit}
             disabled={saving || !isDirty}
           >
-            {saving ? '保存中…' : '保存更改'}
+            {saving ? t('common.saving') : t('common.saveChanges')}
           </button>
         </div>
       </div>
@@ -721,6 +735,7 @@ export function InstancesView({
   onStop,
   onSyncEnv,
 }: InstancesViewProps) {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [flashId, setFlashId] = useState<string | null>(null);
@@ -791,7 +806,7 @@ export function InstancesView({
             <Search size={13} />
             <input
               type="search"
-              placeholder="搜索实例、环境或目录"
+              placeholder={t('instances.searchPlaceholder')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -799,7 +814,7 @@ export function InstancesView({
         </div>
         <div className="view-bar-right">
           <button type="button" className="pill-btn primary" onClick={() => setCreateOpen(true)}>
-            <Plus size={13} /> 新建实例
+            <Plus size={13} /> {t('instances.newBtn')}
           </button>
         </div>
       </div>
@@ -807,7 +822,7 @@ export function InstancesView({
       {snapshot.wslError && (
         <div className="notice-bar warn">
           <i className="dot" />
-          <span>WSL 枚举异常：{snapshot.wslError}</span>
+          <span>{t('instances.wslError', { error: snapshot.wslError })}</span>
         </div>
       )}
 
@@ -820,7 +835,7 @@ export function InstancesView({
       {snapshot.unmanaged.length > 0 && (
         <>
           <div className="section-head">
-            <h2>发现未纳管实例</h2>
+            <h2>{t('instances.unmanagedTitle')}</h2>
             <span className="note">{snapshot.unmanaged.length}</span>
           </div>
           <div className="list">
@@ -835,7 +850,7 @@ export function InstancesView({
                     </div>
                     <div className="row-who">
                       <div className="row-title-line">
-                        <span className="row-name">运行中实例</span>
+                        <span className="row-name">{t('instances.unmanagedName')}</span>
                         <EnvBadge distro={live} />
                         <span className="mono hint-line">PID {item.pid}</span>
                         {item.cdpPort && <span className="mono hint-line">:{item.cdpPort}</span>}
@@ -852,7 +867,7 @@ export function InstancesView({
                         className="pill-btn ring sm"
                         onClick={() => onAdopt(item)}
                       >
-                        一键纳管
+                        {t('instances.adoptBtn')}
                       </button>
                     </div>
                   </div>
@@ -864,14 +879,14 @@ export function InstancesView({
       )}
 
       <div className="section-head">
-        <h2>已纳管实例</h2>
+        <h2>{t('instances.managedTitle')}</h2>
         <span className="note">{filtered.length}</span>
       </div>
 
       <div className="list">
         {filtered.length === 0 ? (
           <div className="empty-state">
-            {query ? '没有匹配的实例。' : '暂未纳管实例，点击右上角「新建实例」开始配置。'}
+            {query ? t('instances.emptySearch') : t('instances.emptyList')}
           </div>
         ) : (
           filtered.map((item) => {
@@ -902,7 +917,7 @@ export function InstancesView({
                       )}
                       {item.envMismatch && (
                         <span className="drift-pill">
-                          偏离锁定：{profile.preferredDistro || 'Windows'}
+                          {t('instances.envMismatch', { env: profile.preferredDistro || 'Windows' })}
                         </span>
                       )}
                     </div>
@@ -920,14 +935,14 @@ export function InstancesView({
                             className="text-btn accent"
                             onClick={() => onSyncEnv(profile.id, 'adopt-live')}
                           >
-                            同步
+                            {t('instances.syncBtn')}
                           </button>
                           <button
                             type="button"
                             className="text-btn accent"
                             onClick={() => onSyncEnv(profile.id, 'restart-locked')}
                           >
-                            切回
+                            {t('instances.switchBackBtn')}
                           </button>
                         </span>
                       )}
@@ -939,15 +954,15 @@ export function InstancesView({
                       type="button"
                       className="text-btn"
                       onClick={(e) => togglePolicy(profile, e)}
-                      title="点击切换自动跟随 / 锁定"
+                      title={t('instances.togglePolicyTip')}
                     >
                       {profile.envPolicy === 'locked' ? (
                         <>
-                          <Lock size={12} /> 锁定
+                          <Lock size={12} /> {t('instances.lockedShort')}
                         </>
                       ) : (
                         <>
-                          <Unlock size={12} /> 自动
+                          <Unlock size={12} /> {t('instances.autoShort')}
                         </>
                       )}
                     </button>
@@ -961,9 +976,9 @@ export function InstancesView({
                           onClick={() =>
                             void runInstanceAction(profile.id, 'focus', () => onFocus(profile.id))
                           }
-                          title="将此实例窗口切换到最前面"
+                          title={t('instances.focusTip')}
                         >
-                          {busyById[profile.id] === 'focus' ? '切换中…' : '前置'}
+                          {busyById[profile.id] === 'focus' ? t('common.focusing') : t('common.focus')}
                         </button>
                         <button
                           type="button"
@@ -972,9 +987,9 @@ export function InstancesView({
                           onClick={() =>
                             void runInstanceAction(profile.id, 'restart', () => onRestart(profile.id))
                           }
-                          title="安全停止并重新启动此实例"
+                          title={t('instances.restartTip')}
                         >
-                          {busyById[profile.id] === 'restart' ? '重启中…' : '重启'}
+                          {busyById[profile.id] === 'restart' ? t('common.restarting') : t('common.restart')}
                         </button>
                         <button
                           type="button"
@@ -982,7 +997,7 @@ export function InstancesView({
                           disabled={Boolean(busyById[profile.id])}
                           onClick={() => setStopping(profile)}
                         >
-                          {busyById[profile.id] === 'stop' ? '停止中…' : '停止'}
+                          {busyById[profile.id] === 'stop' ? t('common.stopping') : t('common.stop')}
                         </button>
                       </>
                     ) : (
@@ -994,7 +1009,7 @@ export function InstancesView({
                           void runInstanceAction(profile.id, 'launch', () => onLaunch(profile.id))
                         }
                       >
-                        {busyById[profile.id] === 'launch' ? '启动中…' : '启动'}
+                        {busyById[profile.id] === 'launch' ? t('common.launching') : t('common.launch')}
                       </button>
                     )}
 
@@ -1002,7 +1017,7 @@ export function InstancesView({
                       type="button"
                       className={`row-chev ${isOpen ? 'open' : ''}`}
                       onClick={() => setExpandedId(isOpen ? null : profile.id)}
-                      aria-label={isOpen ? '收起配置' : '展开配置'}
+                      aria-label={isOpen ? t('instances.collapseConfig') : t('instances.expandConfig')}
                     >
                       <ChevronRight size={15} />
                     </button>
@@ -1057,9 +1072,9 @@ export function InstancesView({
 
       {stopping && (
         <ConfirmActionModal
-          title={`停止实例「${stopping.name}」？`}
-          description="停止会关闭该实例当前的 Antigravity 窗口，请确认没有未保存的内容。不会删除你的对话或配置文件。"
-          confirmLabel="确认停止"
+          title={t('instances.stopConfirmTitle', { name: stopping.name })}
+          description={t('instances.stopConfirmDesc')}
+          confirmLabel={t('instances.stopConfirmBtn')}
           danger
           onCancel={() => setStopping(null)}
           onConfirm={() => {

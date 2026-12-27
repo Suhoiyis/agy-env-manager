@@ -3360,6 +3360,7 @@ mod tests {
             global_instance_prefs: crate::models::GlobalInstancePrefs::default(),
             separate_taskbar_icons: true,
             close_behavior: crate::models::CloseBehavior::Ask,
+            language: crate::models::LanguagePref::default(),
             dismissed_guard_warnings: Vec::new(),
             instances: vec![
                 make_inst("src1", "Src", &src_home),
@@ -3495,6 +3496,7 @@ mod tests {
             global_instance_prefs: crate::models::GlobalInstancePrefs::default(),
             separate_taskbar_icons: true,
             close_behavior: crate::models::CloseBehavior::Ask,
+            language: crate::models::LanguagePref::default(),
             dismissed_guard_warnings: Vec::new(),
             instances: Vec::new(),
         };

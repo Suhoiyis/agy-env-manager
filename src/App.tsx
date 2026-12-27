@@ -846,29 +846,14 @@ export function App() {
 
   return (
     <div
-      className={`app-shell ${sidebarOpen ? 'with-sidebar' : ''}`}
+      className="app-shell"
       style={{ '--side-w': `${sidebarWidth}px` } as React.CSSProperties}
     >
-      <SpringSidebar
-        open={sidebarOpen}
-        activeTab={tab}
-        onSelectTab={setTab}
-        onToggleOpen={() => toggleSidebar(false)}
-        runningCount={runningCount}
-        managedCount={snapshot.managed.length}
-        assetCount={matrix?.rows.length ?? 0}
-        conversationCount={conversations.length}
-        wslLabel={wslLabel}
-        wslHasError={Boolean(snapshot.wslError)}
-        width={sidebarWidth}
-        onWidthChange={setSidebarWidth}
-      />
-
       <TitleBar
         tab={tab}
         title={tabTitle}
         sidebarOpen={sidebarOpen}
-        onExpandSidebar={() => toggleSidebar(true)}
+        onToggleSidebar={() => toggleSidebar()}
         onSelectTab={setTab}
         isPreviewMode={isPreviewMode}
         spinning={spinning}
@@ -889,6 +874,21 @@ export function App() {
         }}
         onForceExit={() => void handleExitManager()}
       />
+
+      <div className={`workspace-body ${sidebarOpen ? 'with-sidebar' : ''}`}>
+        <SpringSidebar
+          open={sidebarOpen}
+          activeTab={tab}
+          onSelectTab={setTab}
+          runningCount={runningCount}
+          managedCount={snapshot.managed.length}
+          assetCount={matrix?.rows.length ?? 0}
+          conversationCount={conversations.length}
+          wslLabel={wslLabel}
+          wslHasError={Boolean(snapshot.wslError)}
+          width={sidebarWidth}
+          onWidthChange={setSidebarWidth}
+        />
 
       {tab === 'instances' && (
         <InstancesView
@@ -979,6 +979,7 @@ export function App() {
           onNotify={pushToast}
         />
       )}
+      </div>
 
       {closeModalOpen && (
         <CloseConfirmModal

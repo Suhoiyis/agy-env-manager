@@ -1,11 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  BrandLayersIcon,
   ConversationsNavIcon,
   InstancesNavIcon,
   MatrixNavIcon,
   SettingsNavIcon,
-  SidebarToggleIcon,
   useNavPlay,
 } from './NavIcons';
 import { useI18n } from '../i18n';
@@ -16,7 +14,6 @@ interface SpringSidebarProps {
   open: boolean;
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
-  onToggleOpen: () => void;
   runningCount: number;
   managedCount: number;
   assetCount: number;
@@ -97,7 +94,6 @@ export function SpringSidebar({
   open,
   activeTab,
   onSelectTab,
-  onToggleOpen,
   runningCount,
   managedCount,
   assetCount,
@@ -108,7 +104,6 @@ export function SpringSidebar({
   onWidthChange,
 }: SpringSidebarProps) {
   const { t } = useI18n();
-  const brandPlay = useNavPlay(380);
   const settingsPlay = useNavPlay(380);
   const indRef = useRef<HTMLDivElement | null>(null);
   const rowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -194,28 +189,6 @@ export function SpringSidebar({
 
   return (
     <aside className={`sidebar ${open ? '' : 'closed'}`} aria-label={t('nav.sidebarAria')}>
-      <div className="side-top" data-tauri-drag-region>
-        <button
-          type="button"
-          className="icon-btn side-toggle on"
-          onClick={onToggleOpen}
-          title={t('nav.collapseSidebar')}
-          aria-label={t('nav.collapseSidebar')}
-        >
-          <SidebarToggleIcon />
-        </button>
-        <div
-          className={`brand ${brandPlay.playClass}`}
-          onMouseEnter={brandPlay.trigger}
-          data-tauri-drag-region
-        >
-          <span className="brand-mark" data-tauri-drag-region>
-            <BrandLayersIcon size={17} />
-          </span>
-          <span data-tauri-drag-region>{t('app.brandShort')}</span>
-        </div>
-      </div>
-
       <div className="side-scroll">
         <nav className="nav-stack">
           <div
@@ -230,7 +203,7 @@ export function SpringSidebar({
             flightKey="instances"
             label={t('nav.instances')}
             count={managedCount}
-            icon={<InstancesNavIcon size={15} />}
+            icon={<InstancesNavIcon size={14} />}
             buttonRef={(el) => {
               rowRefs.current.instances = el;
             }}
@@ -241,7 +214,7 @@ export function SpringSidebar({
             flightKey="matrix"
             label={t('nav.assets')}
             count={assetCount}
-            icon={<MatrixNavIcon size={15} />}
+            icon={<MatrixNavIcon size={14} />}
             buttonRef={(el) => {
               rowRefs.current.matrix = el;
             }}
@@ -252,7 +225,7 @@ export function SpringSidebar({
             flightKey="conversations"
             label={t('nav.conversations')}
             count={conversationCount}
-            icon={<ConversationsNavIcon size={15} />}
+            icon={<ConversationsNavIcon size={14} />}
             buttonRef={(el) => {
               rowRefs.current.conversations = el;
             }}
@@ -270,7 +243,7 @@ export function SpringSidebar({
           onClick={() => onSelectTab('settings')}
         >
           <span className="nav-flight-anchor" data-nav-flight="settings">
-            <SettingsNavIcon size={15} />
+            <SettingsNavIcon size={14} />
             <span>{t('nav.settings')}</span>
           </span>
         </button>

@@ -25,7 +25,7 @@ interface TitleBarProps extends AppMenuProps {
   tab: NavTab;
   title: string;
   sidebarOpen: boolean;
-  onExpandSidebar: () => void;
+  onToggleSidebar: () => void;
   onSelectTab: (tab: NavTab) => void;
   isPreviewMode: boolean;
   spinning: boolean;
@@ -38,7 +38,7 @@ export function TitleBar({
   tab,
   title,
   sidebarOpen,
-  onExpandSidebar,
+  onToggleSidebar,
   onSelectTab,
   isPreviewMode,
   spinning,
@@ -97,37 +97,35 @@ export function TitleBar({
       data-tauri-drag-region
     >
       <div className="top-left" data-tauri-drag-region>
+        <button
+          type="button"
+          className={`icon-btn side-toggle ${sidebarOpen ? 'on' : ''}`}
+          onClick={onToggleSidebar}
+          title={sidebarOpen ? t('nav.collapseSidebar') : t('nav.expandSidebarTip')}
+          aria-label={sidebarOpen ? t('nav.collapseSidebar') : t('nav.expandSidebar')}
+        >
+          <SidebarToggleIcon />
+        </button>
+        <span className="brand-mark" data-tauri-drag-region>
+          <BrandLayersIcon size={17} />
+        </span>
         {sidebarOpen ? (
-          <span className="top-crumb" data-tauri-drag-region>
-            {title}
+          <span className="brand-title" data-tauri-drag-region title={title}>
+            {t('app.brandShort')}
           </span>
         ) : (
-          <>
-            <button
-              type="button"
-              className="icon-btn side-toggle"
-              onClick={onExpandSidebar}
-              title={t('nav.expandSidebarTip')}
-              aria-label={t('nav.expandSidebar')}
-            >
-              <SidebarToggleIcon />
-            </button>
-            <span className="brand-mark" data-tauri-drag-region>
-              <BrandLayersIcon size={17} />
-            </span>
-            <SegmentedControl
-              variant="header"
-              value={tab}
-              onChange={onSelectTab}
-              ariaLabel={t('nav.primaryAria')}
-              options={[
-                { value: 'instances', label: t('nav.instances'), flightKey: 'instances', icon: <InstancesNavIcon size={14} /> },
-                { value: 'matrix', label: t('nav.assets'), flightKey: 'matrix', icon: <MatrixNavIcon size={14} /> },
-                { value: 'conversations', label: t('nav.conversations'), flightKey: 'conversations', icon: <ConversationsNavIcon size={14} /> },
-                { value: 'settings', label: t('nav.settings'), flightKey: 'settings', icon: <SettingsNavIcon size={14} /> },
-              ]}
-            />
-          </>
+          <SegmentedControl
+            variant="header"
+            value={tab}
+            onChange={onSelectTab}
+            ariaLabel={t('nav.primaryAria')}
+            options={[
+              { value: 'instances', label: t('nav.instances'), flightKey: 'instances', icon: <InstancesNavIcon size={14} /> },
+              { value: 'matrix', label: t('nav.assets'), flightKey: 'matrix', icon: <MatrixNavIcon size={14} /> },
+              { value: 'conversations', label: t('nav.conversations'), flightKey: 'conversations', icon: <ConversationsNavIcon size={14} /> },
+              { value: 'settings', label: t('nav.settings'), flightKey: 'settings', icon: <SettingsNavIcon size={14} /> },
+            ]}
+          />
         )}
       </div>
 

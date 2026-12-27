@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NAV_ITEMS, planSpring2D } from './navFlight';
+import { computeRestingLeft, NAV_ITEMS, planSpring2D } from './navFlight';
 
 describe('navFlight spring planner', () => {
   it('converges precisely from source coordinates to target coordinates with bounded frames', () => {
@@ -14,5 +14,11 @@ describe('navFlight spring planner', () => {
 
   it('uses unified concise labels for both sidebar and topbar navigation', () => {
     expect(NAV_ITEMS.map((item) => item.label)).toEqual(['实例', '资产', '会话', '设置']);
+  });
+
+  it('removes host horizontal offset for both header and sidebar resting snapshots', () => {
+    expect(computeRestingLeft(301, 212)).toBe(89);
+    expect(computeRestingLeft(-184, -212)).toBe(28);
+    expect(computeRestingLeft(89, 0)).toBe(89);
   });
 });

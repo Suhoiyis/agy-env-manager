@@ -102,8 +102,16 @@ export function captureNavSnapshot(scope: 'sidebar' | 'header'): FlightSnapshot 
 }
 
 /**
+ * Computes resting viewport X coordinate by removing any in-flight horizontal host offset.
+ * Both `.sidebar` and `.top-bar` rest at left: 0 in viewport space.
+ */
+export function computeRestingLeft(rectLeft: number, hostLeft: number): number {
+  return rectLeft - hostLeft;
+}
+
+/**
  * Captures the destination resting positions of navigation items in viewport space,
- * compensating for CSS slide transforms on `.sidebar` so flight lands on the exact final pixel.
+ * compensating for CSS transitions on either `.sidebar` or `.top-bar` so flight lands on the exact final pixel.
  */
 export function captureRestingNavSnapshot(scope: 'sidebar' | 'header'): FlightSnapshot {
   const snap: FlightSnapshot = {};
@@ -120,10 +128,8 @@ export function captureRestingNavSnapshot(scope: 'sidebar' | 'header'): FlightSn
     const rect = el.getBoundingClientRect();
     const svg = el.querySelector('svg');
     const itemDef = NAV_ITEMS.find((n) => n.id === id);
-    // Sidebar rests at left: 0; top-bar also rests at left: 0 (not shifted by sidebar transform).
-    const restingX = scope === 'sidebar' ? rect.left - hostLeft : rect.left;
     snap[id] = {
-      x: restingX,
+      x: computeRestingLeft(rect.left, hostLeft),
       y: rect.top,
       width: rect.width,
       height: rect.height,
@@ -136,8 +142,18 @@ export function captureRestingNavSnapshot(scope: 'sidebar' | 'header'): FlightSn
 
 let activeAnimations: Animation[] = [];
 let activeHiddenEls: HTMLElement[] = [];
+let activeLandingTimer: number | null = null;
+
+function clearFlightStateClasses(): void {
+  document.querySelector('.sidebar')?.classList.remove('flight-departing');
+  document.querySelector('.top-bar .segs.header')?.classList.remove('flight-landing');
+}
 
 export function cancelNavFlight(): void {
+  if (activeLandingTimer !== null) {
+    window.clearTimeout(activeLandingTimer);
+    activeLandingTimer = null;
+  }
   for (const anim of activeAnimations) {
     try {
       anim.cancel();
@@ -150,6 +166,7 @@ export function cancelNavFlight(): void {
     el.classList.remove('nav-flight-hidden');
   }
   activeHiddenEls = [];
+  clearFlightStateClasses();
   const layer = document.getElementById('nav-flight-layer');
   if (layer) layer.innerHTML = '';
 }
@@ -170,6 +187,12 @@ export function launchNavFlight(params: {
   );
   const anims: Animation[] = [];
   const hidden: HTMLElement[] = [];
+  let maxDurationMs = 0;
+
+  if (params.toScope === 'header') {
+    document.querySelector('.sidebar')?.classList.add('flight-departing');
+    document.querySelector('.top-bar .segs.header')?.classList.add('flight-landing');
+  }
 
   NAV_ITEMS.forEach((item, idx) => {
     const fromEntry = params.from[item.id];
@@ -187,17 +210,18 @@ export function launchNavFlight(params: {
     flyer.className = `nav-flyer ${item.id === params.activeTab ? 'on' : ''}`;
     flyer.style.left = '0px';
     flyer.style.top = '0px';
-    flyer.style.height = `${Math.round(toEntry.height)}px`;
+    flyer.style.height = `${toEntry.height}px`;
     flyer.innerHTML = toEntry.iconSvgHtml || fromEntry.iconSvgHtml;
     const labelEl = document.createElement('span');
     labelEl.textContent = toEntry.label || fromEntry.label || item.label;
     flyer.appendChild(labelEl);
     layer.appendChild(flyer);
 
-    // Align vertically by center so sidebar rows and header pills feel locked on the same axis.
+    // Align vertically by center so sidebar rows and header pills stay locked on the same axis.
     const startY = fromEntry.y + (fromEntry.height - toEntry.height) / 2;
     const traj = planSpring2D(fromEntry.x, startY, toEntry.x, toEntry.y);
-    const delay = idx * 18;
+    const delay = idx * 16;
+    maxDurationMs = Math.max(maxDurationMs, traj.durationMs + delay);
 
     flyer.style.transform = `translate3d(${fromEntry.x}px, ${startY}px, 0)`;
 
@@ -215,12 +239,20 @@ export function launchNavFlight(params: {
 
   if (anims.length === 0) {
     for (const el of hidden) el.classList.remove('nav-flight-hidden');
+    clearFlightStateClasses();
     layer.innerHTML = '';
     return;
   }
 
   activeAnimations = anims;
   activeHiddenEls = hidden;
+
+  if (params.toScope === 'header' && maxDurationMs > 0) {
+    activeLandingTimer = window.setTimeout(() => {
+      document.querySelector('.top-bar .segs.header')?.classList.remove('flight-landing');
+      activeLandingTimer = null;
+    }, Math.round(maxDurationMs * 0.5));
+  }
 
   Promise.allSettled(anims.map((a) => a.finished)).then(() => {
     // Guard against a newer flight having superseded this one.

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronRight,
   FolderOpen,
@@ -137,7 +137,30 @@ function InlineInstanceEditor({
     });
   }, [otherInstances, resolvedPrimaryId]);
 
+  const profileEditKey = useMemo(
+    () =>
+      JSON.stringify([
+        profile.id,
+        profile.name,
+        profile.preferredDistro,
+        profile.envPolicy,
+        profile.userDataDir,
+        profile.isolateHome,
+        profile.isolateConfig ?? true,
+        profile.isolateConversations ?? true,
+        profile.homeDir || `${profile.userDataDir}\\Home`,
+        profile.wslHomeDir || '',
+        profile.isolateUserProfile,
+        profile.iconMode ?? 'auto',
+        profile.iconPath ?? '',
+      ]),
+    [profile],
+  );
+  const lastProfileEditKeyRef = useRef(profileEditKey);
+
   useEffect(() => {
+    if (lastProfileEditKeyRef.current === profileEditKey) return;
+    lastProfileEditKeyRef.current = profileEditKey;
     setName(profile.name);
     setPreferredDistro(profile.preferredDistro);
     setEnvPolicy(profile.envPolicy);
@@ -150,7 +173,7 @@ function InlineInstanceEditor({
     setIsolateUserProfile(profile.isolateUserProfile);
     setIconMode(profile.iconMode ?? 'auto');
     setIconPath(profile.iconPath ?? '');
-  }, [profile]);
+  }, [profile, profileEditKey]);
 
   useEffect(() => {
     let active = true;
@@ -715,7 +738,7 @@ function InlineInstanceEditor({
   );
 }
 
-export function InstancesView({
+export const InstancesView = memo(function InstancesView({
   snapshot,
   profilesRoot,
   defaultIsolation,
@@ -1086,4 +1109,4 @@ export function InstancesView({
       )}
     </main>
   );
-}
+});

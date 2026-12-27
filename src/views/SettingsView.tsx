@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { FolderOpen } from 'lucide-react';
 import type {
   AppConfig,
@@ -51,7 +51,7 @@ const DEFAULT_GLOBAL_PREFS: GlobalInstancePrefs = {
   primaryInstanceId: '',
 };
 
-export function SettingsView({
+export const SettingsView = memo(function SettingsView({
   config,
   managedInstances,
   globalPrefsState,
@@ -761,4 +761,4 @@ export function SettingsView({
       )}
     </main>
   );
-}
+});

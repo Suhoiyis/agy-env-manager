@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   adoptInstance,
   batchToggleAssets,
@@ -107,7 +107,7 @@ export function App() {
   const [snapshot, setSnapshot] = useState<InstancesSnapshot | null>(null);
   const [globalPrefsState, setGlobalPrefsState] = useState<GlobalPrefsState | null>(null);
   const [matrix, setMatrix] = useState<AssetsMatrix | null>(null);
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [allConversations, setAllConversations] = useState<ConversationSummary[]>([]);
   const [convEnvTabs, setConvEnvTabs] = useState<ConversationEnvTab[]>([]);
   const [selectedDetail, setSelectedDetail] = useState<ConversationDetail | null>(null);
   const [envFilter, setEnvFilter] = useState('all');
@@ -120,7 +120,36 @@ export function App() {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [infoModal, setInfoModal] = useState<InfoModalKind | null>(null);
   const [createSignal, setCreateSignal] = useState(0);
-  const pendingFlightRef = useRef<{ from: FlightSnapshot; toScope: 'sidebar' | 'header' } | null>(null);
+  const pendingFlightRef = useRef<{
+    from: FlightSnapshot;
+    toScope: 'sidebar' | 'header';
+    contentLeftBefore: number | null;
+  } | null>(null);
+  const workspaceMainRef = useRef<HTMLDivElement | null>(null);
+  const workspaceMainAnimRef = useRef<Animation | null>(null);
+
+  const measureWorkspaceContentX = useCallback((mainEl: HTMLElement | null): number | null => {
+    if (!mainEl) return null;
+    const target =
+      mainEl.querySelector<HTMLElement>('.view > .view-bar, .view > :first-child, .main-scroll > :first-child') ??
+      mainEl;
+    return target.getBoundingClientRect().left;
+  }, []);
+
+  const cancelWorkspaceShift = useCallback(() => {
+    const anim = workspaceMainAnimRef.current;
+    if (anim) {
+      workspaceMainAnimRef.current = null;
+      try {
+        anim.cancel();
+      } catch {
+        // Ignore already cancelled animations
+      }
+    }
+    if (workspaceMainRef.current) {
+      workspaceMainRef.current.style.willChange = '';
+    }
+  }, []);
 
   const toggleSidebar = useCallback(
     (nextOpen?: boolean) => {
@@ -133,18 +162,21 @@ export function App() {
       if (reduced) {
         pendingFlightRef.current = null;
         cancelNavFlight();
+        cancelWorkspaceShift();
         setSidebarOpen(target);
         return;
       }
+      cancelWorkspaceShift();
       const fromScope: 'sidebar' | 'header' = sidebarOpen ? 'sidebar' : 'header';
       const toScope: 'sidebar' | 'header' = target ? 'sidebar' : 'header';
       pendingFlightRef.current = {
         from: captureNavSnapshot(fromScope),
         toScope,
+        contentLeftBefore: measureWorkspaceContentX(workspaceMainRef.current),
       };
       setSidebarOpen(target);
     },
-    [sidebarOpen, reduceMotion],
+    [sidebarOpen, reduceMotion, cancelWorkspaceShift, measureWorkspaceContentX],
   );
 
   useLayoutEffect(() => {
@@ -158,11 +190,38 @@ export function App() {
       toScope: pending.toScope,
       activeTab: tab,
     });
-  }, [sidebarOpen, tab]);
+
+    const mainEl = workspaceMainRef.current;
+    if (pending.contentLeftBefore !== null && mainEl && typeof mainEl.animate === 'function') {
+      const contentLeftAfter = measureWorkspaceContentX(mainEl);
+      const dx = contentLeftAfter !== null ? pending.contentLeftBefore - contentLeftAfter : 0;
+      if (Math.abs(dx) >= 1) {
+        mainEl.style.willChange = 'transform';
+        const anim = mainEl.animate(
+          [
+            { transform: `translate3d(${dx}px, 0, 0)` },
+            { transform: 'translate3d(0, 0, 0)' },
+          ],
+          { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        );
+        workspaceMainAnimRef.current = anim;
+        const cleanup = () => {
+          if (workspaceMainAnimRef.current === anim) {
+            workspaceMainAnimRef.current = null;
+            mainEl.style.willChange = '';
+          }
+        };
+        anim.finished.then(cleanup, cleanup);
+      }
+    }
+  }, [sidebarOpen, tab, measureWorkspaceContentX]);
 
   useEffect(() => {
-    return () => cancelNavFlight();
-  }, []);
+    return () => {
+      cancelNavFlight();
+      cancelWorkspaceShift();
+    };
+  }, [cancelWorkspaceShift]);
 
   const pushToast = useCallback((message: string, kind: Toast['kind'] = 'info') => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -185,20 +244,28 @@ export function App() {
     return Array.from(map.values());
   }, []);
 
-  const loadConversations = useCallback(
-    async (env = envFilter, q = convQuery) => {
-      try {
-        const items = await listConversations(env, q);
-        setConversations(items);
-        if (env === 'all' && !q.trim()) {
-          setConvEnvTabs(computeConvEnvTabs(items));
-        }
-      } catch (err) {
-        pushToast(t('toast.loadConvFailed', { error: err instanceof Error ? err.message : String(err) }), 'error');
-      }
-    },
-    [envFilter, convQuery, pushToast, computeConvEnvTabs, t],
-  );
+  const loadConversations = useCallback(async () => {
+    try {
+      const items = await listConversations('all', '');
+      setAllConversations(items);
+      setConvEnvTabs(computeConvEnvTabs(items));
+    } catch (err) {
+      pushToast(t('toast.loadConvFailed', { error: err instanceof Error ? err.message : String(err) }), 'error');
+    }
+  }, [pushToast, computeConvEnvTabs, t]);
+
+  const filteredConversations = useMemo(() => {
+    const q = convQuery.trim().toLowerCase();
+    return allConversations.filter((c) => {
+      if (envFilter !== 'all' && c.envKey !== envFilter) return false;
+      if (!q) return true;
+      return (
+        c.title.toLowerCase().includes(q) ||
+        c.summary.toLowerCase().includes(q) ||
+        c.id.toLowerCase().includes(q)
+      );
+    });
+  }, [allConversations, envFilter, convQuery]);
 
   const bootstrap = useCallback(async () => {
     setLoading(true);
@@ -240,7 +307,7 @@ export function App() {
 
       listConversations('all', '')
         .then((convs) => {
-          setConversations(convs);
+          setAllConversations(convs);
           setConvEnvTabs(computeConvEnvTabs(convs));
         })
         .catch((err) => {
@@ -289,12 +356,6 @@ export function App() {
     };
   }, [bootstrap, pushToast, t]);
 
-  useEffect(() => {
-    if (!loading) {
-      void loadConversations(envFilter, convQuery);
-    }
-  }, [envFilter, convQuery, loading, loadConversations]);
-
   function handleThemeChange(next: ThemePref) {
     setTheme(next);
     applyTheme(next);
@@ -341,7 +402,7 @@ export function App() {
       ]);
       setSnapshot(nextSnap);
       setMatrix(nextMatrix);
-      await loadConversations(envFilter, convQuery);
+      await loadConversations();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -707,55 +768,168 @@ export function App() {
     setCreateSignal((n) => n + 1);
   }
 
+  const keydownHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keydownHandlerRef.current = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    const inEditable =
+      target?.tagName === 'INPUT' ||
+      target?.tagName === 'TEXTAREA' ||
+      target?.tagName === 'SELECT' ||
+      Boolean(target?.isContentEditable);
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      setPaletteOpen((v) => !v);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+      e.preventDefault();
+      setPaletteOpen(true);
+      return;
+    }
+    if (e.key === 'F5') {
+      e.preventDefault();
+      void handleGlobalRefresh();
+      return;
+    }
+    if (inEditable) return;
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      toggleSidebar();
+    } else if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+      e.preventDefault();
+      setTab('settings');
+    } else if ((e.ctrlKey || e.metaKey) && e.key === '1') {
+      e.preventDefault();
+      setTab('instances');
+    } else if ((e.ctrlKey || e.metaKey) && e.key === '2') {
+      e.preventDefault();
+      setTab('matrix');
+    } else if ((e.ctrlKey || e.metaKey) && e.key === '3') {
+      e.preventDefault();
+      setTab('conversations');
+    } else if ((e.ctrlKey || e.metaKey) && e.key === '4') {
+      e.preventDefault();
+      setTab('settings');
+    }
+  };
+
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inEditable =
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
-        target?.tagName === 'SELECT' ||
-        Boolean(target?.isContentEditable);
+    const listener = (e: KeyboardEvent) => keydownHandlerRef.current(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
-        e.preventDefault();
-        setPaletteOpen(true);
-        return;
-      }
-      if (e.key === 'F5') {
-        e.preventDefault();
-        void handleGlobalRefresh();
-        return;
-      }
-      if (inEditable) return;
+  const defaultIsolation = useMemo(
+    () => ({
+      isolateConfig: config?.defaultIsolateConfig ?? true,
+      isolateConversations: config?.defaultIsolateConversations ?? true,
+      isolateUserProfile: config?.defaultIsolateUserProfile ?? true,
+    }),
+    [config?.defaultIsolateConfig, config?.defaultIsolateConversations, config?.defaultIsolateUserProfile],
+  );
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
-        e.preventDefault();
-        toggleSidebar();
-      } else if ((e.ctrlKey || e.metaKey) && e.key === ',') {
-        e.preventDefault();
-        setTab('settings');
-      } else if ((e.ctrlKey || e.metaKey) && e.key === '1') {
-        e.preventDefault();
-        setTab('instances');
-      } else if ((e.ctrlKey || e.metaKey) && e.key === '2') {
-        e.preventDefault();
-        setTab('matrix');
-      } else if ((e.ctrlKey || e.metaKey) && e.key === '3') {
-        e.preventDefault();
-        setTab('conversations');
-      } else if ((e.ctrlKey || e.metaKey) && e.key === '4') {
-        e.preventDefault();
-        setTab('settings');
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+  const actionRefs = useRef({
+    handleEnableGuards,
+    handleDismissGuardWarning,
+    handleSaveProfile,
+    handleDeleteProfile,
+    handleAdopt,
+    handleLaunch,
+    handleFocus,
+    handleRestart,
+    handleStop,
+    handleSyncEnv,
+    handleToggleAsset,
+    handleBatchToggle,
+    handleSyncTarget,
+    handleIngestAsset,
+    handleIngestAllExternal,
+    handleOpenFolder,
+    handleSelectConversation,
+    handleCopyId,
+    handleExportMd,
+    handleLanguageChange,
+    handleThemeChange,
+    handleReduceMotionChange,
+    handleSaveGlobalPrefs,
+    handleSaveSettings,
+    handleExportBundle,
+    handleImportBundle,
+    handleExitManager,
+    pushToast,
   });
+  actionRefs.current = {
+    handleEnableGuards,
+    handleDismissGuardWarning,
+    handleSaveProfile,
+    handleDeleteProfile,
+    handleAdopt,
+    handleLaunch,
+    handleFocus,
+    handleRestart,
+    handleStop,
+    handleSyncEnv,
+    handleToggleAsset,
+    handleBatchToggle,
+    handleSyncTarget,
+    handleIngestAsset,
+    handleIngestAllExternal,
+    handleOpenFolder,
+    handleSelectConversation,
+    handleCopyId,
+    handleExportMd,
+    handleLanguageChange,
+    handleThemeChange,
+    handleReduceMotionChange,
+    handleSaveGlobalPrefs,
+    handleSaveSettings,
+    handleExportBundle,
+    handleImportBundle,
+    handleExitManager,
+    pushToast,
+  };
+
+  const stableHandlers = useMemo(
+    () => ({
+      onEnableGuards: (item: GuardHealthItem) => actionRefs.current.handleEnableGuards(item),
+      onDismissGuardWarning: (instanceId: string) => actionRefs.current.handleDismissGuardWarning(instanceId),
+      onSaveProfile: (
+        profile: InstanceProfile,
+        templateInstanceId?: string | null,
+        syncOptions?: NewInstanceSyncOptions | null,
+        shortcutOptions?: { createDesktopShortcut?: boolean; createStartMenuShortcut?: boolean } | null,
+      ) => actionRefs.current.handleSaveProfile(profile, templateInstanceId, syncOptions, shortcutOptions),
+      onRemoteControlSaved: (msg: string) => actionRefs.current.pushToast(msg, 'info'),
+      onDeleteProfile: (instanceId: string, deleteData: boolean) => actionRefs.current.handleDeleteProfile(instanceId, deleteData),
+      onAdopt: (running: RunningInstance) => actionRefs.current.handleAdopt(running),
+      onLaunch: (instanceId: string) => actionRefs.current.handleLaunch(instanceId),
+      onFocus: (instanceId: string) => actionRefs.current.handleFocus(instanceId),
+      onRestart: (instanceId: string) => actionRefs.current.handleRestart(instanceId),
+      onStop: (instanceId: string) => actionRefs.current.handleStop(instanceId),
+      onSyncEnv: (instanceId: string, action: 'adopt-live' | 'restart-locked') => actionRefs.current.handleSyncEnv(instanceId, action),
+      onToggleAsset: (request: ToggleAssetRequest) => actionRefs.current.handleToggleAsset(request),
+      onBatchToggle: (request: BatchToggleAssetsRequest) => actionRefs.current.handleBatchToggle(request),
+      onSyncTarget: (request: SyncTargetAssetsRequest) => actionRefs.current.handleSyncTarget(request),
+      onIngestAsset: (assetId: string, sourceEnvKey?: string) => actionRefs.current.handleIngestAsset(assetId, sourceEnvKey),
+      onIngestAllExternal: () => actionRefs.current.handleIngestAllExternal(),
+      onOpenFolder: (path: string) => actionRefs.current.handleOpenFolder(path),
+      onSelectConversation: (summary: ConversationSummary) => actionRefs.current.handleSelectConversation(summary),
+      onClearSelection: () => setSelectedDetail(null),
+      onCopyId: (id: string) => actionRefs.current.handleCopyId(id),
+      onExportMd: (envKey: string, conversationId: string, targetPath: string) => actionRefs.current.handleExportMd(envKey, conversationId, targetPath),
+      onLanguageChange: (next: LanguagePref) => actionRefs.current.handleLanguageChange(next),
+      onThemeChange: (next: ThemePref) => actionRefs.current.handleThemeChange(next),
+      onReduceMotionChange: (next: boolean) => actionRefs.current.handleReduceMotionChange(next),
+      onSaveGlobalPrefs: (prefs: GlobalInstancePrefs) => actionRefs.current.handleSaveGlobalPrefs(prefs),
+      onSaveSettings: (patch: AppSettingsPatch) => actionRefs.current.handleSaveSettings(patch),
+      onExportBundle: (targetPath: string, includeAssets: boolean) => actionRefs.current.handleExportBundle(targetPath, includeAssets),
+      onImportBundle: (sourcePath: string) => actionRefs.current.handleImportBundle(sourcePath),
+      onExitManager: () => actionRefs.current.handleExitManager(),
+    }),
+    [],
+  );
 
   const renderMinimalBootChrome = () => (
     <header className="boot-bar" data-tauri-drag-region>
@@ -883,102 +1057,100 @@ export function App() {
           runningCount={runningCount}
           managedCount={snapshot.managed.length}
           assetCount={matrix?.rows.length ?? 0}
-          conversationCount={conversations.length}
+          conversationCount={allConversations.length}
           wslLabel={wslLabel}
           wslHasError={Boolean(snapshot.wslError)}
           width={sidebarWidth}
           onWidthChange={setSidebarWidth}
         />
 
-      {tab === 'instances' && (
-        <InstancesView
-          key="instances"
-          snapshot={snapshot}
-          profilesRoot={config.profilesRoot}
-          defaultIsolation={{
-            isolateConfig: config.defaultIsolateConfig ?? true,
-            isolateConversations: config.defaultIsolateConversations ?? true,
-            isolateUserProfile: config.defaultIsolateUserProfile ?? true,
-          }}
-          resolvedPrimaryId={globalPrefsState?.resolvedPrimaryId ?? ''}
-          guardHealth={matrix?.guardHealth}
-          createSignal={createSignal}
-          onEnableGuards={handleEnableGuards}
-          onDismissGuardWarning={handleDismissGuardWarning}
-          onSaveProfile={handleSaveProfile}
-          onNotify={pushToast}
-          onRemoteControlSaved={(msg) => pushToast(msg, 'info')}
-          onDeleteProfile={handleDeleteProfile}
-          onAdopt={handleAdopt}
-          onLaunch={handleLaunch}
-          onFocus={handleFocus}
-          onRestart={handleRestart}
-          onStop={handleStop}
-          onSyncEnv={handleSyncEnv}
-        />
-      )}
+        <div ref={workspaceMainRef} className="workspace-main">
+          {tab === 'instances' && (
+            <InstancesView
+              key="instances"
+              snapshot={snapshot}
+              profilesRoot={config.profilesRoot}
+              defaultIsolation={defaultIsolation}
+              resolvedPrimaryId={globalPrefsState?.resolvedPrimaryId ?? ''}
+              guardHealth={matrix?.guardHealth}
+              createSignal={createSignal}
+              onEnableGuards={stableHandlers.onEnableGuards}
+              onDismissGuardWarning={stableHandlers.onDismissGuardWarning}
+              onSaveProfile={stableHandlers.onSaveProfile}
+              onNotify={pushToast}
+              onRemoteControlSaved={stableHandlers.onRemoteControlSaved}
+              onDeleteProfile={stableHandlers.onDeleteProfile}
+              onAdopt={stableHandlers.onAdopt}
+              onLaunch={stableHandlers.onLaunch}
+              onFocus={stableHandlers.onFocus}
+              onRestart={stableHandlers.onRestart}
+              onStop={stableHandlers.onStop}
+              onSyncEnv={stableHandlers.onSyncEnv}
+            />
+          )}
 
-      {tab === 'matrix' &&
-        (matrix ? (
-          <MatrixView
-            key="matrix"
-            matrix={matrix}
-            defaultWslMountMode={config.defaultWslMountMode}
-            onToggle={handleToggleAsset}
-            onBatchToggle={handleBatchToggle}
-            onSyncTarget={handleSyncTarget}
-            onIngest={handleIngestAsset}
-            onIngestAllExternal={handleIngestAllExternal}
-            onEnableGuards={handleEnableGuards}
-            onDismissGuardWarning={handleDismissGuardWarning}
-            onOpenFolder={handleOpenFolder}
-          />
-        ) : (
-          <main className="main-scroll">
-            <div className="empty-state">
-              {matrixLoading ? t('app.assetsLoading') : t('app.assetsEmpty')}
-            </div>
-          </main>
-        ))}
+          {tab === 'matrix' &&
+            (matrix ? (
+              <MatrixView
+                key="matrix"
+                matrix={matrix}
+                defaultWslMountMode={config.defaultWslMountMode}
+                onToggle={stableHandlers.onToggleAsset}
+                onBatchToggle={stableHandlers.onBatchToggle}
+                onSyncTarget={stableHandlers.onSyncTarget}
+                onIngest={stableHandlers.onIngestAsset}
+                onIngestAllExternal={stableHandlers.onIngestAllExternal}
+                onEnableGuards={stableHandlers.onEnableGuards}
+                onDismissGuardWarning={stableHandlers.onDismissGuardWarning}
+                onOpenFolder={stableHandlers.onOpenFolder}
+              />
+            ) : (
+              <main className="main-scroll">
+                <div className="empty-state">
+                  {matrixLoading ? t('app.assetsLoading') : t('app.assetsEmpty')}
+                </div>
+              </main>
+            ))}
 
-      {tab === 'conversations' && (
-        <ConversationsView
-          key="conversations"
-          envTabs={convEnvTabs}
-          conversations={conversations}
-          selectedDetail={selectedDetail}
-          envFilter={envFilter}
-          query={convQuery}
-          onEnvFilterChange={setEnvFilter}
-          onQueryChange={setConvQuery}
-          onSelect={handleSelectConversation}
-          onClearSelection={() => setSelectedDetail(null)}
-          onCopyId={handleCopyId}
-          onOpenFolder={handleOpenFolder}
-          onExportMd={handleExportMd}
-        />
-      )}
+          {tab === 'conversations' && (
+            <ConversationsView
+              key="conversations"
+              envTabs={convEnvTabs}
+              conversations={filteredConversations}
+              selectedDetail={selectedDetail}
+              envFilter={envFilter}
+              query={convQuery}
+              onEnvFilterChange={setEnvFilter}
+              onQueryChange={setConvQuery}
+              onSelect={stableHandlers.onSelectConversation}
+              onClearSelection={stableHandlers.onClearSelection}
+              onCopyId={stableHandlers.onCopyId}
+              onOpenFolder={stableHandlers.onOpenFolder}
+              onExportMd={stableHandlers.onExportMd}
+            />
+          )}
 
-      {tab === 'settings' && (
-        <SettingsView
-          key="settings"
-          config={config}
-          managedInstances={snapshot.managed}
-          globalPrefsState={globalPrefsState}
-          language={language}
-          theme={theme}
-          reduceMotion={reduceMotion}
-          onLanguageChange={handleLanguageChange}
-          onThemeChange={handleThemeChange}
-          onReduceMotionChange={handleReduceMotionChange}
-          onSaveGlobalPrefs={handleSaveGlobalPrefs}
-          onSaveSettings={handleSaveSettings}
-          onExportBundle={handleExportBundle}
-          onImportBundle={handleImportBundle}
-          onExitManager={handleExitManager}
-          onNotify={pushToast}
-        />
-      )}
+          {tab === 'settings' && (
+            <SettingsView
+              key="settings"
+              config={config}
+              managedInstances={snapshot.managed}
+              globalPrefsState={globalPrefsState}
+              language={language}
+              theme={theme}
+              reduceMotion={reduceMotion}
+              onLanguageChange={stableHandlers.onLanguageChange}
+              onThemeChange={stableHandlers.onThemeChange}
+              onReduceMotionChange={stableHandlers.onReduceMotionChange}
+              onSaveGlobalPrefs={stableHandlers.onSaveGlobalPrefs}
+              onSaveSettings={stableHandlers.onSaveSettings}
+              onExportBundle={stableHandlers.onExportBundle}
+              onImportBundle={stableHandlers.onImportBundle}
+              onExitManager={stableHandlers.onExitManager}
+              onNotify={pushToast}
+            />
+          )}
+        </div>
       </div>
 
       {closeModalOpen && (
@@ -991,7 +1163,7 @@ export function App() {
       {paletteOpen && (
         <CommandPalette
           instances={snapshot.managed}
-          conversations={conversations}
+          conversations={allConversations}
           onClose={() => setPaletteOpen(false)}
           onFocusOrLaunchInstance={handleFocusOrLaunch}
           onOpenConversation={handleOpenConversationFromPalette}

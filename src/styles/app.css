@@ -106,11 +106,19 @@ select {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  transition: padding-left 260ms var(--ease-out);
+  overflow: hidden;
 }
 
 .workspace-body.with-sidebar {
   padding-left: var(--side-w);
+}
+
+.workspace-main {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 body.side-drag,
@@ -131,11 +139,14 @@ body.side-drag * {
   flex-direction: column;
   background: var(--bg-rail);
   border-right: 1px solid var(--line);
-  transition: transform 260ms var(--ease-out), opacity 180ms ease;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+  contain: layout style;
+  transition: transform 240ms var(--ease-out), opacity 160ms ease;
 }
 
 .sidebar.closed {
-  transform: translateX(-100%);
+  transform: translate3d(-100%, 0, 0);
   opacity: 0;
   pointer-events: none;
 }
@@ -626,8 +637,6 @@ body.side-drag * {
   inset: -4px -10px 0 -10px;
   border-radius: 0 0 10px 10px;
   background: var(--frost);
-  -webkit-backdrop-filter: saturate(1.4) blur(14px);
-  backdrop-filter: saturate(1.4) blur(14px);
   box-shadow: 0 1px 0 transparent;
   opacity: 0;
   transition: opacity 160ms var(--ease-out), box-shadow 160ms var(--ease);
@@ -635,6 +644,8 @@ body.side-drag * {
 
 .view-bar.stuck::before {
   opacity: 1;
+  -webkit-backdrop-filter: saturate(1.25) blur(10px);
+  backdrop-filter: saturate(1.25) blur(10px);
   box-shadow: 0 1px 0 var(--line);
 }
 
@@ -795,6 +806,7 @@ body.side-drag * {
   z-index: 95;
   pointer-events: none;
   overflow: hidden;
+  contain: layout style;
 }
 
 .nav-flyer {
@@ -809,6 +821,7 @@ body.side-drag * {
   color: var(--ctl-fg);
   white-space: nowrap;
   will-change: transform;
+  contain: layout style;
   pointer-events: none;
 }
 
@@ -1743,8 +1756,8 @@ body.side-drag * {
   background: var(--pop-bg);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   animation: bar-rise .22s var(--ease-out);
 }
 
@@ -1777,8 +1790,6 @@ body.side-drag * {
   inset: 0;
   z-index: 60;
   background: rgba(12, 20, 30, .28);
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
   display: grid;
   place-items: center;
   padding: 20px;
@@ -1899,8 +1910,8 @@ body.side-drag * {
   background: var(--pop-bg);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   font-size: 12px;
   font-weight: 500;
   color: var(--fg);
@@ -2267,8 +2278,8 @@ body.side-drag * {
   background: var(--pop-bg);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   z-index: 80;
   display: flex;
   flex-direction: column;
@@ -2365,8 +2376,6 @@ body.side-drag * {
   inset: 0;
   z-index: 85;
   background: rgba(12, 20, 30, .24);
-  -webkit-backdrop-filter: blur(2px);
-  backdrop-filter: blur(2px);
   display: flex;
   justify-content: center;
   align-items: flex-start;
@@ -2383,8 +2392,8 @@ body.side-drag * {
   background: var(--pop-bg);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   overflow: hidden;
   animation: modal-in 160ms var(--ease-out);
 }

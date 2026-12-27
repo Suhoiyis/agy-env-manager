@@ -258,25 +258,74 @@ fn parse_running_instances_from_rows(rows: &[RawWinProcess]) -> Vec<RunningInsta
     results
 }
 
-pub fn collect_process_explorer(cfg: &AppConfig) -> Result<ProcessExplorerSnapshot, String> {
-    let self_pid = std::process::id();
-    let collected_at = Local::now().format("%H:%M:%S").to_string();
+#[cfg(windows)]
+fn collect_process_rows_native(self_pid: u32) -> Result<Vec<RawWinProcess>, String> {
+    let procs = crate::win_proc::enumerate_processes()?;
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut by_pid: HashMap<u32, &crate::win_proc::NativeProcessBasic> = HashMap::new();
+    let mut cmd_cache: HashMap<u32, crate::win_proc::NativeProcessDetails> = HashMap::new();
+    let mut roots = std::collections::VecDeque::new();
+    let mut keep: HashSet<u32> = HashSet::new();
 
-    #[cfg(not(windows))]
-    {
-        return Ok(build_process_explorer_snapshot(
-            &[],
-            self_pid,
-            cfg,
-            &[],
-            collected_at,
-        ));
+    for p in &procs {
+        children.entry(p.parent_pid).or_default().push(p.pid);
+        by_pid.insert(p.pid, p);
+        let is_self = p.pid == self_pid;
+        let is_agy_root = if p.name.eq_ignore_ascii_case("Antigravity.exe") {
+            let details = crate::win_proc::query_process_details(p.pid, false);
+            let cmd = details.command_line.as_deref().unwrap_or("");
+            let ok = !cmd.is_empty() && !is_sidecar_or_helper_cmdline(cmd);
+            cmd_cache.insert(p.pid, details);
+            ok
+        } else {
+            false
+        };
+        if (is_self || is_agy_root) && keep.insert(p.pid) {
+            roots.push_back(p.pid);
+        }
     }
 
-    #[cfg(windows)]
-    {
-        let script = format!(
-            r#"
+    while let Some(cur) = roots.pop_front() {
+        if let Some(kids) = children.get(&cur) {
+            for &cid in kids {
+                if keep.insert(cid) {
+                    roots.push_back(cid);
+                }
+            }
+        }
+    }
+
+    let mut rows = Vec::with_capacity(keep.len());
+    for pid in keep {
+        let Some(basic) = by_pid.get(&pid) else {
+            continue;
+        };
+        let details = crate::win_proc::query_process_details(pid, true);
+        let cached = cmd_cache.remove(&pid);
+        let command_line = details
+            .command_line
+            .or_else(|| cached.as_ref().and_then(|c| c.command_line.clone()));
+        let creation_date = if !details.creation_date.is_empty() {
+            details.creation_date
+        } else {
+            cached.map(|c| c.creation_date).unwrap_or_default()
+        };
+        rows.push(RawWinProcess {
+            process_id: basic.pid,
+            parent_process_id: basic.parent_pid,
+            name: Some(basic.name.clone()),
+            working_set_size: Some(details.working_set_bytes),
+            command_line,
+            creation_date: Some(creation_date),
+        });
+    }
+    Ok(rows)
+}
+
+#[cfg(windows)]
+fn collect_process_rows_powershell_fallback(self_pid: u32) -> Result<Vec<RawWinProcess>, String> {
+    let script = format!(
+        r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference='SilentlyContinue'
 $all = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, WorkingSetSize, CommandLine, @{{N='CreationDate';E={{if($_.CreationDate){{([datetime]$_.CreationDate).ToString('yyyy-MM-dd HH:mm:ss')}}else{{''}}}}}})
@@ -307,25 +356,47 @@ while ($roots.Count -gt 0) {{
 $filtered = @($all | Where-Object {{ $keep.Contains([uint32]$_.ProcessId) }})
 $filtered | ConvertTo-Json -Compress -Depth 3
 "#
-        );
+    );
 
-        let output = hidden_command("powershell")
-            .args(["-NoProfile", "-Command", &script])
-            .output()
-            .map_err(|e| format!("查询进程信息失败：{e}"))?;
-        if !output.status.success() {
-            return Err("查询系统进程树失败".to_string());
-        }
-        let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let rows: Vec<RawWinProcess> = if raw.is_empty() || raw == "null" {
-            Vec::new()
-        } else if raw.starts_with('[') {
-            serde_json::from_str(&raw).map_err(|e| format!("解析进程列表失败：{e}"))?
-        } else {
-            serde_json::from_str::<RawWinProcess>(&raw)
-                .map(|r| vec![r])
-                .map_err(|e| format!("解析进程条目失败：{e}"))?
-        };
+    let output = hidden_command("powershell")
+        .args(["-NoProfile", "-Command", &script])
+        .output()
+        .map_err(|e| format!("查询进程信息失败：{e}"))?;
+    if !output.status.success() {
+        return Err("查询系统进程树失败".to_string());
+    }
+    let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let rows: Vec<RawWinProcess> = if raw.is_empty() || raw == "null" {
+        Vec::new()
+    } else if raw.starts_with('[') {
+        serde_json::from_str(&raw).map_err(|e| format!("解析进程列表失败：{e}"))?
+    } else {
+        serde_json::from_str::<RawWinProcess>(&raw)
+            .map(|r| vec![r])
+            .map_err(|e| format!("解析进程条目失败：{e}"))?
+    };
+    Ok(rows)
+}
+
+pub fn collect_process_explorer(cfg: &AppConfig) -> Result<ProcessExplorerSnapshot, String> {
+    let self_pid = std::process::id();
+    let collected_at = Local::now().format("%H:%M:%S").to_string();
+
+    #[cfg(not(windows))]
+    {
+        return Ok(build_process_explorer_snapshot(
+            &[],
+            self_pid,
+            cfg,
+            &[],
+            collected_at,
+        ));
+    }
+
+    #[cfg(windows)]
+    {
+        let rows = collect_process_rows_native(self_pid)
+            .or_else(|_| collect_process_rows_powershell_fallback(self_pid))?;
         let running_instances = parse_running_instances_from_rows(&rows);
         Ok(build_process_explorer_snapshot(
             &rows,

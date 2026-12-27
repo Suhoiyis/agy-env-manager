@@ -18,6 +18,7 @@ export interface FlightSnapshotEntry {
   width: number;
   height: number;
   iconSvgHtml: string;
+  iconNode?: SVGElement | null;
   label: string;
 }
 
@@ -94,7 +95,8 @@ export function captureNavSnapshot(scope: 'sidebar' | 'header'): FlightSnapshot 
       y: rect.top,
       width: rect.width,
       height: rect.height,
-      iconSvgHtml: svg ? svg.outerHTML : '',
+      iconSvgHtml: '',
+      iconNode: svg ? (svg.cloneNode(true) as SVGElement) : null,
       label: el.textContent?.trim() || itemDef?.label || '',
     };
   });
@@ -133,7 +135,8 @@ export function captureRestingNavSnapshot(scope: 'sidebar' | 'header'): FlightSn
       y: rect.top,
       width: rect.width,
       height: rect.height,
-      iconSvgHtml: svg ? svg.outerHTML : '',
+      iconSvgHtml: '',
+      iconNode: svg ? (svg.cloneNode(true) as SVGElement) : null,
       label: el.textContent?.trim() || itemDef?.label || '',
     };
   });
@@ -194,6 +197,9 @@ export function launchNavFlight(params: {
     document.querySelector('.top-bar .segs.header')?.classList.add('flight-landing');
   }
 
+  const pendingAnims: { flyer: HTMLDivElement; traj: SpringTrajectory; delay: number }[] = [];
+  const fragment = document.createDocumentFragment();
+
   NAV_ITEMS.forEach((item, idx) => {
     const fromEntry = params.from[item.id];
     const toEntry = params.to[item.id];
@@ -211,11 +217,15 @@ export function launchNavFlight(params: {
     flyer.style.left = '0px';
     flyer.style.top = '0px';
     flyer.style.height = `${toEntry.height}px`;
-    flyer.innerHTML = toEntry.iconSvgHtml || fromEntry.iconSvgHtml;
+    const iconNode = toEntry.iconNode ?? fromEntry.iconNode;
+    if (iconNode) {
+      flyer.appendChild(iconNode.cloneNode(true));
+    } else if (toEntry.iconSvgHtml || fromEntry.iconSvgHtml) {
+      flyer.innerHTML = toEntry.iconSvgHtml || fromEntry.iconSvgHtml;
+    }
     const labelEl = document.createElement('span');
     labelEl.textContent = toEntry.label || fromEntry.label || item.label;
     flyer.appendChild(labelEl);
-    layer.appendChild(flyer);
 
     // Align vertically by center so sidebar rows and header pills stay locked on the same axis.
     const startY = fromEntry.y + (fromEntry.height - toEntry.height) / 2;
@@ -224,18 +234,25 @@ export function launchNavFlight(params: {
     maxDurationMs = Math.max(maxDurationMs, traj.durationMs + delay);
 
     flyer.style.transform = `translate3d(${fromEntry.x}px, ${startY}px, 0)`;
-
-    const anim = flyer.animate(
-      traj.points.map((pt) => ({ transform: `translate3d(${pt.x}px, ${pt.y}px, 0)` })),
-      {
-        duration: traj.durationMs,
-        delay,
-        easing: 'linear',
-        fill: 'both',
-      },
-    );
-    anims.push(anim);
+    fragment.appendChild(flyer);
+    pendingAnims.push({ flyer, traj, delay });
   });
+
+  if (pendingAnims.length > 0) {
+    layer.appendChild(fragment);
+    for (const { flyer, traj, delay } of pendingAnims) {
+      const anim = flyer.animate(
+        traj.points.map((pt) => ({ transform: `translate3d(${pt.x}px, ${pt.y}px, 0)` })),
+        {
+          duration: traj.durationMs,
+          delay,
+          easing: 'linear',
+          fill: 'both',
+        },
+      );
+      anims.push(anim);
+    }
+  }
 
   if (anims.length === 0) {
     for (const el of hidden) el.classList.remove('nav-flight-hidden');

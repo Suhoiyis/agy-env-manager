@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { ChevronRight, Copy, Download, FolderOpen, Search, X } from 'lucide-react';
 import type { ConversationDetail, ConversationSummary } from '../types/models';
 import { pickSaveFile } from '../api/bridge';
@@ -38,7 +38,7 @@ function formatShortTime(iso: string): string {
   return iso.replace('T', ' ').slice(5, 16);
 }
 
-export function ConversationsView({
+export const ConversationsView = memo(function ConversationsView({
   envTabs,
   conversations,
   selectedDetail,
@@ -290,4 +290,4 @@ export function ConversationsView({
       </div>
     </main>
   );
-}
+});

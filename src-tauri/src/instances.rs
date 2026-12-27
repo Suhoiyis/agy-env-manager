@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Deserialize;
@@ -81,7 +81,61 @@ pub fn is_sidecar_or_helper_cmdline(cmd: &str) -> bool {
         || lower.contains("sidecar_sdk")
 }
 
+fn build_running_instance_entry(
+    pid: u32,
+    cmd: String,
+    start_time: String,
+    default_ud: &str,
+) -> Option<RunningInstance> {
+    if cmd.is_empty() || is_sidecar_or_helper_cmdline(&cmd) {
+        return None;
+    }
+    let ud = extract_cli_arg(&cmd, "--user-data-dir")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default_ud.to_string());
+    let distro_flag = extract_cli_arg(&cmd, "--wsl-distro");
+    let has_distro_flag = distro_flag.is_some();
+    let state_distro = read_wsl_state_distro(&ud);
+    let distro = if has_distro_flag {
+        distro_flag.unwrap_or_default()
+    } else {
+        state_distro.clone()
+    };
+
+    Some(RunningInstance {
+        pid,
+        cdp_port: read_cdp_port(&ud),
+        user_data_dir: ud,
+        distro,
+        state_distro,
+        has_distro_flag,
+        start_time,
+    })
+}
+
 pub fn discover_running_instances() -> Vec<RunningInstance> {
+    if let Ok(procs) = crate::win_proc::enumerate_processes() {
+        let default_ud = default_user_data_dir();
+        let mut results = Vec::new();
+        for p in procs {
+            if !p.name.eq_ignore_ascii_case("Antigravity.exe") {
+                continue;
+            }
+            let details = crate::win_proc::query_process_details(p.pid, false);
+            let cmd = details.command_line.unwrap_or_default();
+            if let Some(entry) =
+                build_running_instance_entry(p.pid, cmd, details.creation_date, &default_ud)
+            {
+                results.push(entry);
+            }
+        }
+        return results;
+    }
+
+    discover_running_instances_powershell_fallback()
+}
+
+fn discover_running_instances_powershell_fallback() -> Vec<RunningInstance> {
     let script = r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference='SilentlyContinue'
@@ -122,30 +176,14 @@ $rows | ConvertTo-Json -Compress -Depth 3
     let mut results = Vec::new();
     for row in rows {
         let cmd = row.command_line.unwrap_or_default();
-        if is_sidecar_or_helper_cmdline(&cmd) {
-            continue;
+        if let Some(entry) = build_running_instance_entry(
+            row.process_id,
+            cmd,
+            row.creation_date.unwrap_or_default(),
+            &default_ud,
+        ) {
+            results.push(entry);
         }
-        let ud = extract_cli_arg(&cmd, "--user-data-dir")
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| default_ud.clone());
-        let distro_flag = extract_cli_arg(&cmd, "--wsl-distro");
-        let has_distro_flag = distro_flag.is_some();
-        let state_distro = read_wsl_state_distro(&ud);
-        let distro = if has_distro_flag {
-            distro_flag.unwrap_or_default()
-        } else {
-            state_distro.clone()
-        };
-
-        results.push(RunningInstance {
-            pid: row.process_id,
-            cdp_port: read_cdp_port(&ud),
-            user_data_dir: ud,
-            distro,
-            state_distro,
-            has_distro_flag,
-            start_time: row.creation_date.unwrap_or_default(),
-        });
     }
     results
 }
@@ -485,6 +523,18 @@ pub fn stop_profile(user_data_dir: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn is_relevant_monitor_event(event: &Event) -> bool {
+    event.paths.iter().any(|path| {
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .map(|name| {
+                name.eq_ignore_ascii_case("wsl_state.json")
+                    || name.eq_ignore_ascii_case("devtoolsactiveport")
+            })
+            .unwrap_or(false)
+    })
+}
+
 pub fn start_background_monitor(
     app: AppHandle,
     config_state: Arc<Mutex<AppConfig>>,
@@ -495,6 +545,8 @@ pub fn start_background_monitor(
         let mut watcher: Option<RecommendedWatcher> = notify::recommended_watcher(tx).ok();
         let mut watched_dirs: HashSet<PathBuf> = HashSet::new();
         let mut prev_running_keys: Vec<String> = Vec::new();
+        let mut prev_snapshot_json: Option<String> = None;
+        let mut prev_had_running = false;
 
         loop {
             let sleep_secs = {
@@ -510,9 +562,22 @@ pub fn start_background_monitor(
                 cfg.poll_interval_seconds.max(1)
             };
 
-            // Wait either for wsl_state.json filesystem event or polling interval.
-            let _ = rx.recv_timeout(Duration::from_secs(sleep_secs));
-            while rx.try_recv().is_ok() {}
+            // Wake early only for wsl_state.json / DevToolsActivePort changes; ignore Chromium noise.
+            let deadline = Instant::now() + Duration::from_secs(sleep_secs);
+            loop {
+                let now = Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                match rx.recv_timeout(deadline - now) {
+                    Ok(Ok(ev)) if is_relevant_monitor_event(&ev) => {
+                        while rx.recv_timeout(Duration::from_millis(150)).is_ok() {}
+                        break;
+                    }
+                    Ok(_) => continue,
+                    Err(_) => break,
+                }
+            }
 
             let (running, distros, wsl_err) = collect_live_environment();
             let (snapshot, events, cfg_snapshot, cfg_to_save) = {
@@ -538,12 +603,16 @@ pub fn start_background_monitor(
                 }
             }
             cur_running_keys.sort();
+            let has_running = !cur_running_keys.is_empty();
             if cur_running_keys != prev_running_keys {
                 prev_running_keys = cur_running_keys;
                 crate::tray::refresh_tray_menu(&app);
             }
 
-            crate::window_icons::sync_running_window_icons(&cfg_snapshot, &snapshot);
+            if has_running || prev_had_running {
+                crate::window_icons::sync_running_window_icons(&cfg_snapshot, &snapshot);
+            }
+            prev_had_running = has_running;
 
             if let Some(cfg) = cfg_to_save {
                 let _ = save_app_config(&cfg);
@@ -551,7 +620,11 @@ pub fn start_background_monitor(
             for evt in events {
                 let _ = app.emit("env-switched", evt);
             }
-            let _ = app.emit("instances-updated", snapshot);
+            let next_json = serde_json::to_string(&snapshot).ok();
+            if next_json != prev_snapshot_json {
+                prev_snapshot_json = next_json;
+                let _ = app.emit("instances-updated", &snapshot);
+            }
         }
     });
 }
@@ -559,6 +632,36 @@ pub fn start_background_monitor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filters_relevant_monitor_events() {
+        let relevant_state = Event {
+            kind: notify::EventKind::Modify(notify::event::ModifyKind::Data(
+                notify::event::DataChange::Content,
+            )),
+            paths: vec![PathBuf::from(r"D:\AGY\wsl_state.json")],
+            attrs: Default::default(),
+        };
+        assert!(is_relevant_monitor_event(&relevant_state));
+
+        let relevant_port = Event {
+            kind: notify::EventKind::Create(notify::event::CreateKind::File),
+            paths: vec![PathBuf::from(r"D:\AGY\DevToolsActivePort")],
+            attrs: Default::default(),
+        };
+        assert!(is_relevant_monitor_event(&relevant_port));
+
+        let ignored = Event {
+            kind: notify::EventKind::Modify(notify::event::ModifyKind::Any),
+            paths: vec![
+                PathBuf::from(r"D:\AGY\Local State"),
+                PathBuf::from(r"D:\AGY\Preferences"),
+                PathBuf::from(r"D:\AGY\LOCK"),
+            ],
+            attrs: Default::default(),
+        };
+        assert!(!is_relevant_monitor_event(&ignored));
+    }
 
     #[test]
     fn extracts_quoted_and_unquoted_cli_args() {

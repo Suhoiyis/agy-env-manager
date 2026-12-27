@@ -8,6 +8,7 @@ mod instances;
 mod models;
 mod process_explorer;
 mod tray;
+mod win_proc;
 mod window_icons;
 mod wsl;
 

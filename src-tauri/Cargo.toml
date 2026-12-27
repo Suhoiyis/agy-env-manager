@@ -1,6 +1,6 @@
 [package]
 name = "agy-env-manager"
-version = "0.2.3"
+version = "0.2.4"
 description = "Antigravity WSL 环境管理器（Tauri v2）"
 edition = "2021"
 

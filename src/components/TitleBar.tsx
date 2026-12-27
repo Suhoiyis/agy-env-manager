@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Monitor, Moon, RefreshCw, Search, Sun } from 'lucide-react';
 import {
   closeMainWindow,
@@ -34,7 +34,7 @@ interface TitleBarProps extends AppMenuProps {
   onCycleTheme: () => void;
 }
 
-export function TitleBar({
+export const TitleBar = memo(function TitleBar({
   tab,
   title,
   sidebarOpen,
@@ -83,6 +83,16 @@ export function TitleBar({
     };
   }, []);
 
+  const headerNavOptions = useMemo(
+    () => [
+      { value: 'instances' as NavTab, label: t('nav.instances'), flightKey: 'instances', icon: <InstancesNavIcon size={14} /> },
+      { value: 'matrix' as NavTab, label: t('nav.assets'), flightKey: 'matrix', icon: <MatrixNavIcon size={14} /> },
+      { value: 'conversations' as NavTab, label: t('nav.conversations'), flightKey: 'conversations', icon: <ConversationsNavIcon size={14} /> },
+      { value: 'settings' as NavTab, label: t('nav.settings'), flightKey: 'settings', icon: <SettingsNavIcon size={14} /> },
+    ],
+    [t],
+  );
+
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
   const themeLabel =
     theme === 'system'
@@ -119,12 +129,7 @@ export function TitleBar({
             value={tab}
             onChange={onSelectTab}
             ariaLabel={t('nav.primaryAria')}
-            options={[
-              { value: 'instances', label: t('nav.instances'), flightKey: 'instances', icon: <InstancesNavIcon size={14} /> },
-              { value: 'matrix', label: t('nav.assets'), flightKey: 'matrix', icon: <MatrixNavIcon size={14} /> },
-              { value: 'conversations', label: t('nav.conversations'), flightKey: 'conversations', icon: <ConversationsNavIcon size={14} /> },
-              { value: 'settings', label: t('nav.settings'), flightKey: 'settings', icon: <SettingsNavIcon size={14} /> },
-            ]}
+            options={headerNavOptions}
           />
         )}
       </div>
@@ -214,4 +219,4 @@ export function TitleBar({
       </div>
     </header>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   ArchiveRestore,
   ChevronRight,
@@ -125,7 +125,7 @@ interface PendingConfirm {
   action: () => Promise<void>;
 }
 
-export function MatrixView({
+export const MatrixView = memo(function MatrixView({
   matrix,
   defaultWslMountMode,
   onToggle,
@@ -1046,4 +1046,4 @@ export function MatrixView({
       )}
     </main>
   );
-}
+});

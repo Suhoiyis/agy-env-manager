@@ -36,11 +36,13 @@ export function SegmentedControl<T extends string>({
     const activeBtn = btnRefs.current[value];
     const track = trackRef.current;
     if (!activeBtn || !track) return;
-    setThumb({
-      left: activeBtn.offsetLeft,
-      width: activeBtn.offsetWidth,
-      ready: true,
-    });
+    const nextLeft = activeBtn.offsetLeft;
+    const nextWidth = activeBtn.offsetWidth;
+    setThumb((prev) =>
+      prev.ready && prev.left === nextLeft && prev.width === nextWidth
+        ? prev
+        : { left: nextLeft, width: nextWidth, ready: true },
+    );
     if (firstMeasure.current) {
       window.requestAnimationFrame(() => {
         firstMeasure.current = false;

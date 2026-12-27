@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ConversationsNavIcon,
   InstancesNavIcon,
@@ -90,7 +90,7 @@ function SidebarNavRow({
   );
 }
 
-export function SpringSidebar({
+export const SpringSidebar = memo(function SpringSidebar({
   open,
   activeTab,
   onSelectTab,
@@ -130,6 +130,9 @@ export function SpringSidebar({
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const st = stateRef.current;
+    if (indVisible && Math.abs(targetY - st.y) < 0.5 && Math.abs(st.vy) < 1 && !st.plan) {
+      return;
+    }
     if (!indVisible || reduced || typeof ind.animate !== 'function') {
       for (const a of st.plan?.runs ?? []) a.cancel();
       st.plan = null;
@@ -172,16 +175,34 @@ export function SpringSidebar({
     e.preventDefault();
     const startX = e.clientX;
     const startW = width;
+    let latestW = width;
+    let rafId = 0;
+    const shell = e.currentTarget.closest<HTMLElement>('.app-shell');
     document.body.classList.add('side-drag');
 
+    const applyWidth = () => {
+      rafId = 0;
+      shell?.style.setProperty('--side-w', `${latestW}px`);
+    };
+
     const onMove = (ev: PointerEvent) => {
-      const next = Math.min(280, Math.max(180, startW + (ev.clientX - startX)));
-      onWidthChange(next);
+      latestW = Math.min(280, Math.max(180, startW + (ev.clientX - startX)));
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(applyWidth);
+      }
     };
     const onUp = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      shell?.style.setProperty('--side-w', `${latestW}px`);
       document.body.classList.remove('side-drag');
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      if (latestW !== startW) {
+        onWidthChange(latestW);
+      }
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -264,4 +285,4 @@ export function SpringSidebar({
       />
     </aside>
   );
-}
+});

@@ -488,7 +488,7 @@ pub fn wsl_to_unc_path(distro: &str, linux_path: &str) -> String {
 pub fn wsl_run_sh(distro: &str, script: &str, args: &[&str]) -> Result<String, String> {
     let clean_script = script.replace('\r', "");
     let mut cmd = hidden_command("wsl.exe");
-    cmd.args(["-d", distro, "--", "sh", "-c", &clean_script, "_"]);
+    cmd.args(["-d", distro, "--exec", "sh", "-c", &clean_script, "_"]);
     for arg in args {
         cmd.arg(arg);
     }
@@ -611,14 +611,15 @@ while IFS="$tab" read -r op name src; do
 done
 "#;
 
+    let clean_script = script.replace('\r', "");
     let mut child = hidden_command("wsl.exe")
         .args([
             "-d",
             distro,
-            "--",
+            "--exec",
             "sh",
             "-c",
-            script,
+            &clean_script,
             "_",
             linux_skills_dir,
             linux_disabled_dir,

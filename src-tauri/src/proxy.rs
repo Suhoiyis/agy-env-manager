@@ -970,7 +970,7 @@ fi
     cmd.args([
         "-d",
         distro,
-        "--",
+        "--exec",
         "sh",
         "-c",
         &clean_script,

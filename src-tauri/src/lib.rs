@@ -7,6 +7,7 @@ mod instance_prefs;
 mod instances;
 mod models;
 mod process_explorer;
+mod proxy;
 mod tray;
 mod win_proc;
 mod window_icons;
@@ -34,10 +35,11 @@ use crate::models::{
     AppConfig, AppMetaInfo, AppSettingsPatch, AssetKind, AssetOrigin, AssetsMatrix,
     BatchToggleAssetsRequest, BootstrapState, BundleResult, CloseBehavior, ConversationDetail,
     ConversationSummary, EnvPolicy, GlobalInstancePrefs, GlobalPrefsState, GlobalPrefsSyncResult,
-    IconMode, InstancePrefsStatus, InstanceProfile, InstancesSnapshot, LibraryManifest,
-    NewInstanceSyncOptions, ProcessExplorerSnapshot, RemoteControlSettings, RunningInstance,
-    ShortcutStatus, SyncInstancePrefsResult, SyncMode, SyncTargetAssetsRequest, ToggleAssetRequest,
-    UpdateRemoteControlRequest,
+    IconMode, InstancePrefsStatus, InstanceProfile, InstanceProxyConfig, InstanceProxyMode,
+    InstancesSnapshot, LibraryManifest, NewInstanceSyncOptions, ProcessExplorerSnapshot,
+    ProxyDiagnostics, ProxyMode, ProxyTestResult, RemoteControlSettings, RunningInstance,
+    ShortcutStatus, SyncInstancePrefsResult, SyncMode, SyncTargetAssetsRequest, TestProxyRequest,
+    ToggleAssetRequest, UpdateRemoteControlRequest,
 };
 use crate::wsl::normalize_win_path;
 
@@ -143,6 +145,9 @@ async fn save_instance(
     let running_arc = Arc::clone(&state.running_by_ud);
     let snapshot = run_blocking(move || {
         let saved_id = profile.id.clone();
+        if profile.proxy.mode == InstanceProxyMode::Custom {
+            profile.proxy.url = proxy::normalize_proxy_url(&profile.proxy.url)?;
+        }
         let (created_for_init, updated_for_icon) = {
             let mut cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
             let sys_home = assets_library::default_windows_home();
@@ -368,6 +373,7 @@ async fn adopt_instance(
                 wsl_home_dir: String::new(),
                 icon_mode: crate::models::IconMode::Auto,
                 icon_path: String::new(),
+                proxy: InstanceProxyConfig::default(),
                 created_at: Local::now().to_rfc3339(),
             };
             let sys_home = assets_library::default_windows_home();
@@ -835,6 +841,27 @@ async fn export_conversation_markdown(
 }
 
 #[tauri::command]
+async fn get_proxy_diagnostics(
+    state: State<'_, AppState>,
+    distro: Option<String>,
+) -> Result<ProxyDiagnostics, String> {
+    let cfg_arc = Arc::clone(&state.config);
+    run_blocking(move || {
+        let proxy_cfg = {
+            let cfg = cfg_arc.lock().map_err(|e| e.to_string())?;
+            cfg.proxy.clone()
+        };
+        Ok(proxy::get_proxy_diagnostics(&proxy_cfg, distro.as_deref()))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn test_proxy_connection(request: TestProxyRequest) -> Result<ProxyTestResult, String> {
+    run_blocking(move || proxy::test_proxy_connection(&request)).await
+}
+
+#[tauri::command]
 fn open_path_in_explorer(path: String) -> Result<(), String> {
     let target = Path::new(&path);
     if !target.exists() {
@@ -889,6 +916,17 @@ fn update_settings(
         if let Some(v) = patch.language {
             cfg.language = v;
             language_changed = true;
+        }
+        if let Some(mut v) = patch.proxy {
+            if v.mode == ProxyMode::Custom {
+                v.url = proxy::normalize_proxy_url(&v.url)?;
+            } else {
+                v.url = v.url.trim().to_string();
+            }
+            if v.no_proxy.trim().is_empty() {
+                v.no_proxy = crate::models::default_no_proxy();
+            }
+            cfg.proxy = v;
         }
         save_app_config(&cfg)?;
         (cfg.clone(), language_changed)
@@ -1330,6 +1368,8 @@ pub fn run() {
             export_conversation_markdown,
             open_path_in_explorer,
             update_settings,
+            get_proxy_diagnostics,
+            test_proxy_connection,
             export_config_bundle,
             import_config_bundle,
             get_instance_shortcuts,

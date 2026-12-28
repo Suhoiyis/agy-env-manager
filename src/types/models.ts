@@ -66,6 +66,51 @@ export type AutoUpdatePolicy = 'primary-only' | 'all-on' | 'all-off';
 export type CloseBehavior = 'ask' | 'minimize-to-tray' | 'exit';
 export type LanguagePref = 'system' | 'zh-CN' | 'en-US';
 export type Locale = 'zh-CN' | 'en-US';
+export type ProxyMode = 'system' | 'custom' | 'direct';
+export type InstanceProxyMode = 'inherit' | 'system' | 'custom' | 'direct';
+
+export interface ProxyConfig {
+  mode: ProxyMode;
+  url: string;
+  noProxy: string;
+  autoAdaptWslNat: boolean;
+}
+
+export interface InstanceProxyConfig {
+  mode: InstanceProxyMode;
+  url: string;
+  noProxy: string;
+}
+
+export interface ProxyDiagnostics {
+  systemProxyUrl: string;
+  systemProxySource: string;
+  wslNetworkingMode: string;
+  wslAutoProxy: boolean;
+  wslConfigExists: boolean;
+  wslGatewayIp: string | null;
+  effectiveUrl: string;
+}
+
+export interface TestProxyRequest {
+  mode: ProxyMode;
+  url: string;
+  noProxy: string;
+  autoAdaptWslNat: boolean;
+  distro?: string | null;
+}
+
+export interface ProxyTestResult {
+  ok: boolean;
+  latencyMs: number;
+  effectiveUrl: string;
+  targetUrl: string;
+  statusCode: number | null;
+  message: string;
+  hint: string;
+  wslNetworkingMode: string;
+  wslGatewayIp: string | null;
+}
 
 export interface AppMetaInfo {
   appName: string;
@@ -171,6 +216,7 @@ export interface InstanceProfile {
   wslHomeDir: string;
   iconMode?: IconMode;
   iconPath: string;
+  proxy?: InstanceProxyConfig;
   createdAt: string;
 }
 
@@ -208,6 +254,7 @@ export interface AppConfig {
   closeBehavior?: CloseBehavior;
   language?: LanguagePref;
   dismissedGuardWarnings?: string[];
+  proxy?: ProxyConfig;
   instances: InstanceProfile[];
 }
 
@@ -223,6 +270,7 @@ export interface AppSettingsPatch {
   separateTaskbarIcons?: boolean;
   closeBehavior?: CloseBehavior;
   language?: LanguagePref;
+  proxy?: ProxyConfig;
 }
 
 export interface InstancesSnapshot {

@@ -43,6 +43,7 @@ export function createInitialMockStore(): MockStore {
     wslHomeDir: '',
     iconMode: 'auto',
     iconPath: '',
+    proxy: { mode: 'inherit', url: '', noProxy: '' },
     createdAt: '2026-12-24T10:15:00+08:00',
   };
 
@@ -61,6 +62,7 @@ export function createInitialMockStore(): MockStore {
     wslHomeDir: '',
     iconMode: 'auto',
     iconPath: '',
+    proxy: { mode: 'inherit', url: '', noProxy: '' },
     createdAt: '2026-12-24T11:30:00+08:00',
   };
 
@@ -392,6 +394,12 @@ export function createInitialMockStore(): MockStore {
       closeBehavior: 'ask',
       language: 'system',
       dismissedGuardWarnings: [],
+      proxy: {
+        mode: 'system',
+        url: '',
+        noProxy: 'localhost,127.0.0.1,::1',
+        autoAdaptWslNat: true,
+      },
       instances: [archProfile, ubuntuProfile],
     },
     wslDistros: ['Ubuntu', 'archlinux'],

@@ -25,11 +25,14 @@ import type {
   MountMode,
   NewInstanceSyncOptions,
   ProcessExplorerSnapshot,
+  ProxyDiagnostics,
+  ProxyTestResult,
   RemoteControlSettings,
   RunningInstance,
   ShortcutStatus,
   SyncInstancePrefsResult,
   SyncTargetAssetsRequest,
+  TestProxyRequest,
   ToggleAssetRequest,
   UpdateRemoteControlRequest,
 } from '../types/models';
@@ -382,6 +385,7 @@ export async function adoptInstance(running: RunningInstance): Promise<Instances
     homeDir: '',
     wslHomeDir: '',
     iconPath: '',
+    proxy: { mode: 'inherit', url: '', noProxy: '' },
     createdAt: new Date().toISOString(),
   };
   assertNoMockConflict(profile);
@@ -862,6 +866,69 @@ export async function updateSettings(patch: AppSettingsPatch): Promise<AppConfig
     ...patch,
   };
   return { ...mockStore.config, instances: [...mockStore.config.instances] };
+}
+
+export async function getProxyDiagnostics(distro?: string | null): Promise<ProxyDiagnostics> {
+  if (isTauriRuntime()) {
+    return invoke<ProxyDiagnostics>('get_proxy_diagnostics', { distro: distro ?? null });
+  }
+  const sysUrl = 'http://127.0.0.1:7897';
+  const proxyCfg = mockStore.config.proxy ?? {
+    mode: 'system' as const,
+    url: '',
+    noProxy: 'localhost,127.0.0.1,::1',
+    autoAdaptWslNat: true,
+  };
+  const reqDistro = distro?.trim() || '';
+  const gw = reqDistro ? '172.17.48.1' : null;
+  const baseUrl =
+    proxyCfg.mode === 'direct' ? '' : proxyCfg.mode === 'custom' ? proxyCfg.url.trim() : sysUrl;
+  const effectiveUrl =
+    reqDistro && proxyCfg.autoAdaptWslNat && baseUrl.includes('127.0.0.1') && gw
+      ? baseUrl.replace('127.0.0.1', gw)
+      : baseUrl;
+  return {
+    systemProxyUrl: sysUrl,
+    systemProxySource: 'wininet',
+    wslNetworkingMode: 'nat',
+    wslAutoProxy: true,
+    wslConfigExists: false,
+    wslGatewayIp: gw,
+    effectiveUrl,
+  };
+}
+
+export async function testProxyConnection(request: TestProxyRequest): Promise<ProxyTestResult> {
+  if (isTauriRuntime()) {
+    return invoke<ProxyTestResult>('test_proxy_connection', { request });
+  }
+  const distro = request.distro?.trim() || '';
+  const gw = distro ? '172.17.48.1' : null;
+  const rawUrl =
+    request.mode === 'direct'
+      ? ''
+      : request.mode === 'custom'
+        ? request.url.trim()
+        : 'http://127.0.0.1:7897';
+  if (request.mode === 'custom' && !rawUrl) {
+    throw new Error(t('proxy.errUrlRequired'));
+  }
+  const effectiveUrl =
+    distro && request.autoAdaptWslNat && gw
+      ? rawUrl.replace(/127\.0\.0\.1|localhost/i, gw)
+      : rawUrl;
+  const isDirect = request.mode === 'direct';
+  return {
+    ok: !isDirect,
+    latencyMs: isDirect ? 2100 : distro ? 185 : 120,
+    effectiveUrl,
+    targetUrl: 'https://www.google.com/generate_204',
+    statusCode: isDirect ? null : 204,
+    message: isDirect ? 'HTTP timeout (direct preview)' : 'HTTP 204 · 连接成功',
+    hint: isDirect ? t('proxy.previewDirectHint') : '',
+    wslNetworkingMode: 'nat',
+    wslGatewayIp: gw,
+  };
 }
 
 export async function exportConfigBundle(

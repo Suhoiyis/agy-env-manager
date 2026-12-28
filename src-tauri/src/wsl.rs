@@ -433,6 +433,22 @@ pub fn append_wslenv(existing: Option<&str>, entries: &[&str]) -> String {
     parts.join(":")
 }
 
+pub fn strip_wslenv_keys(existing: Option<&str>, keys: &[&str]) -> String {
+    existing
+        .unwrap_or("")
+        .split(':')
+        .map(|s| s.trim())
+        .filter(|s| {
+            if s.is_empty() {
+                return false;
+            }
+            let pk = s.split('/').next().unwrap_or(s);
+            !keys.iter().any(|k| k.eq_ignore_ascii_case(pk))
+        })
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
 pub fn normalize_win_path(path: &str) -> String {
     path.trim()
         .replace('/', "\\")
@@ -470,8 +486,9 @@ pub fn wsl_to_unc_path(distro: &str, linux_path: &str) -> String {
 }
 
 pub fn wsl_run_sh(distro: &str, script: &str, args: &[&str]) -> Result<String, String> {
+    let clean_script = script.replace('\r', "");
     let mut cmd = hidden_command("wsl.exe");
-    cmd.args(["-d", distro, "--", "sh", "-c", script, "_"]);
+    cmd.args(["-d", distro, "--", "sh", "-c", &clean_script, "_"]);
     for arg in args {
         cmd.arg(arg);
     }
@@ -768,6 +785,17 @@ mod tests {
         assert_eq!(
             append_wslenv(None, &["ANTIGRAVITY_USER_DATA_DIR/p"]),
             "ANTIGRAVITY_USER_DATA_DIR/p"
+        );
+    }
+
+    #[test]
+    fn strips_wslenv_keys_case_insensitively() {
+        assert_eq!(
+            strip_wslenv_keys(
+                Some("FOO/u:HTTP_PROXY/u:http_proxy/u:BAR/p"),
+                &["HTTP_PROXY", "http_proxy"],
+            ),
+            "FOO/u:BAR/p"
         );
     }
 }

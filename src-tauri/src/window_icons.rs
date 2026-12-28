@@ -976,6 +976,7 @@ mod tests {
             wsl_home_dir: String::new(),
             icon_mode: IconMode::Auto,
             icon_path: String::new(),
+            proxy: crate::models::InstanceProxyConfig::default(),
             created_at: String::new(),
         }
     }
@@ -996,6 +997,7 @@ mod tests {
             close_behavior: crate::models::CloseBehavior::Ask,
             language: crate::models::LanguagePref::default(),
             dismissed_guard_warnings: Vec::new(),
+            proxy: crate::models::ProxyConfig::default(),
             instances: Vec::new(),
         }
     }

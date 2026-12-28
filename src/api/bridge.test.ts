@@ -15,6 +15,7 @@ import {
   getInstanceRemoteControl,
   getInstanceShortcuts,
   getProcessExplorer,
+  getProxyDiagnostics,
   ingestAllExternalToLibrary,
   ingestAssetToLibrary,
   listConversations,
@@ -30,6 +31,7 @@ import {
   syncInstanceEnv,
   syncInstancePrefs,
   syncTargetAssets,
+  testProxyConnection,
   toggleAssetEnv,
   updateInstanceRemoteControl,
   updateSettings,
@@ -458,5 +460,47 @@ describe('IPC bridge (preview fallback)', () => {
     await expect(openExternalUrl('http://example.com')).rejects.toThrow(/https/);
     await expect(openExternalUrl('javascript:alert(1)')).rejects.toThrow(/https/);
     await expect(openExternalUrl('https://example.com/a\nb')).rejects.toThrow(/https/);
+  });
+
+  it('persists proxy config, reports diagnostics, and adapts WSL NAT gateway in preview mode', async () => {
+    const diagWin = await getProxyDiagnostics(null);
+    expect(diagWin.systemProxyUrl).toBe('http://127.0.0.1:7897');
+    expect(diagWin.wslNetworkingMode).toBe('nat');
+    expect(diagWin.wslGatewayIp).toBeNull();
+
+    const diagWsl = await getProxyDiagnostics('archlinux');
+    expect(diagWsl.wslGatewayIp).toBe('172.17.48.1');
+    expect(diagWsl.effectiveUrl).toBe('http://172.17.48.1:7897');
+
+    const wslTest = await testProxyConnection({
+      mode: 'system',
+      url: '',
+      noProxy: 'localhost,127.0.0.1,::1',
+      autoAdaptWslNat: true,
+      distro: 'archlinux',
+    });
+    expect(wslTest.ok).toBe(true);
+    expect(wslTest.effectiveUrl).toBe('http://172.17.48.1:7897');
+
+    const directTest = await testProxyConnection({
+      mode: 'direct',
+      url: '',
+      noProxy: 'localhost,127.0.0.1,::1',
+      autoAdaptWslNat: true,
+      distro: 'archlinux',
+    });
+    expect(directTest.ok).toBe(false);
+    expect(directTest.effectiveUrl).toBe('');
+
+    const updated = await updateSettings({
+      proxy: {
+        mode: 'custom',
+        url: 'http://127.0.0.1:10809',
+        noProxy: 'localhost,127.0.0.1,::1',
+        autoAdaptWslNat: true,
+      },
+    });
+    expect(updated.proxy?.mode).toBe('custom');
+    expect(updated.proxy?.url).toBe('http://127.0.0.1:10809');
   });
 });

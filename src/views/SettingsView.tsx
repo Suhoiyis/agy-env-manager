@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import { FolderOpen } from 'lucide-react';
+import { FolderOpen, RefreshCw } from 'lucide-react';
 import type {
   AppConfig,
   AppSettingsPatch,
@@ -10,14 +10,20 @@ import type {
   InstanceViewItem,
   LanguagePref,
   MountMode,
+  ProxyConfig,
+  ProxyDiagnostics,
+  ProxyMode,
+  ProxyTestResult,
 } from '../types/models';
 import {
   getAutostartEnabled,
+  getProxyDiagnostics,
   pickDirectory,
   pickExecutable,
   pickOpenBundleFile,
   pickSaveFile,
   setAutostartEnabled,
+  testProxyConnection,
 } from '../api/bridge';
 import { SegmentedControl } from '../components/SegmentedControl';
 import type { ThemePref } from '../components/ThemeManager';
@@ -26,6 +32,7 @@ import { useI18n } from '../i18n';
 interface SettingsViewProps {
   config: AppConfig;
   managedInstances: InstanceViewItem[];
+  wslDistros: string[];
   globalPrefsState: GlobalPrefsState | null;
   language: LanguagePref;
   theme: ThemePref;
@@ -51,9 +58,17 @@ const DEFAULT_GLOBAL_PREFS: GlobalInstancePrefs = {
   primaryInstanceId: '',
 };
 
+const DEFAULT_PROXY_CONFIG: ProxyConfig = {
+  mode: 'system',
+  url: '',
+  noProxy: 'localhost,127.0.0.1,::1',
+  autoAdaptWslNat: true,
+};
+
 export const SettingsView = memo(function SettingsView({
   config,
   managedInstances,
+  wslDistros,
   globalPrefsState,
   language,
   theme,
@@ -88,6 +103,16 @@ export const SettingsView = memo(function SettingsView({
   const [separateTaskbarIcons, setSeparateTaskbarIcons] = useState(
     config.separateTaskbarIcons ?? true,
   );
+  const cfgProxy = config.proxy ?? DEFAULT_PROXY_CONFIG;
+  const [proxyMode, setProxyMode] = useState<ProxyMode>(cfgProxy.mode);
+  const [proxyUrl, setProxyUrl] = useState(cfgProxy.url);
+  const [proxyNoProxy, setProxyNoProxy] = useState(cfgProxy.noProxy);
+  const [proxyAutoAdaptWslNat, setProxyAutoAdaptWslNat] = useState(cfgProxy.autoAdaptWslNat);
+  const [proxyDiag, setProxyDiag] = useState<ProxyDiagnostics | null>(null);
+  const [proxyDiagLoading, setProxyDiagLoading] = useState(false);
+  const [proxyTestTarget, setProxyTestTarget] = useState('');
+  const [proxyTesting, setProxyTesting] = useState(false);
+  const [proxyTestResult, setProxyTestResult] = useState<ProxyTestResult | null>(null);
   const [autostart, setAutostart] = useState(false);
   const [autostartBusy, setAutostartBusy] = useState(false);
   const [includeAssets, setIncludeAssets] = useState(true);
@@ -146,7 +171,47 @@ export const SettingsView = memo(function SettingsView({
     setDefaultIsolateConversations(config.defaultIsolateConversations ?? true);
     setDefaultIsolateUserProfile(config.defaultIsolateUserProfile ?? true);
     setSeparateTaskbarIcons(config.separateTaskbarIcons ?? true);
+    const nextProxy = config.proxy ?? DEFAULT_PROXY_CONFIG;
+    setProxyMode(nextProxy.mode);
+    setProxyUrl(nextProxy.url);
+    setProxyNoProxy(nextProxy.noProxy);
+    setProxyAutoAdaptWslNat(nextProxy.autoAdaptWslNat);
   }, [config]);
+
+  async function refreshProxyDiagnostics() {
+    setProxyDiagLoading(true);
+    try {
+      const diag = await getProxyDiagnostics(null);
+      setProxyDiag(diag);
+    } catch {
+      // Non-fatal
+    } finally {
+      setProxyDiagLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void refreshProxyDiagnostics();
+  }, []);
+
+  async function handleTestGlobalProxy() {
+    setProxyTesting(true);
+    setProxyTestResult(null);
+    try {
+      const res = await testProxyConnection({
+        mode: proxyMode,
+        url: proxyUrl.trim(),
+        noProxy: proxyNoProxy.trim(),
+        autoAdaptWslNat: proxyAutoAdaptWslNat,
+        distro: proxyTestTarget || null,
+      });
+      setProxyTestResult(res);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setProxyTesting(false);
+    }
+  }
 
   const isDirty =
     antigravityExe !== config.antigravityExe ||
@@ -157,7 +222,11 @@ export const SettingsView = memo(function SettingsView({
     defaultIsolateConfig !== (config.defaultIsolateConfig ?? true) ||
     defaultIsolateConversations !== (config.defaultIsolateConversations ?? true) ||
     defaultIsolateUserProfile !== (config.defaultIsolateUserProfile ?? true) ||
-    separateTaskbarIcons !== (config.separateTaskbarIcons ?? true);
+    separateTaskbarIcons !== (config.separateTaskbarIcons ?? true) ||
+    proxyMode !== cfgProxy.mode ||
+    proxyUrl !== cfgProxy.url ||
+    proxyNoProxy !== cfgProxy.noProxy ||
+    proxyAutoAdaptWslNat !== cfgProxy.autoAdaptWslNat;
 
   async function handleSave() {
     setSaving(true);
@@ -172,6 +241,12 @@ export const SettingsView = memo(function SettingsView({
         defaultIsolateConversations,
         defaultIsolateUserProfile,
         separateTaskbarIcons,
+        proxy: {
+          mode: proxyMode,
+          url: proxyUrl.trim(),
+          noProxy: proxyNoProxy.trim() || 'localhost,127.0.0.1,::1',
+          autoAdaptWslNat: proxyAutoAdaptWslNat,
+        },
       });
     } finally {
       setSaving(false);
@@ -188,6 +263,11 @@ export const SettingsView = memo(function SettingsView({
     setDefaultIsolateConversations(config.defaultIsolateConversations ?? true);
     setDefaultIsolateUserProfile(config.defaultIsolateUserProfile ?? true);
     setSeparateTaskbarIcons(config.separateTaskbarIcons ?? true);
+    setProxyMode(cfgProxy.mode);
+    setProxyUrl(cfgProxy.url);
+    setProxyNoProxy(cfgProxy.noProxy);
+    setProxyAutoAdaptWslNat(cfgProxy.autoAdaptWslNat);
+    setProxyTestResult(null);
   }
 
   async function handleExport() {
@@ -440,6 +520,209 @@ export const SettingsView = memo(function SettingsView({
               </button>
             </div>
           </div>
+        </div>
+      </div>
+
+      <div className="section-head">
+        <h2>{t('settings.proxyTitle')}</h2>
+        <button
+          type="button"
+          className="pill-btn ring sm"
+          disabled={proxyDiagLoading}
+          onClick={() => void refreshProxyDiagnostics()}
+        >
+          <RefreshCw size={12} /> {t('settings.proxyDiagRefresh')}
+        </button>
+      </div>
+      <div className="list">
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">{t('settings.proxyMode')}</div>
+              <div className="pref-sub">{t('settings.proxyModeSub')}</div>
+            </div>
+            <div className="pref-ctl">
+              <SegmentedControl<ProxyMode>
+                variant="compact"
+                value={proxyMode}
+                onChange={(next) => {
+                  setProxyMode(next);
+                  setProxyTestResult(null);
+                }}
+                ariaLabel={t('settings.proxyMode')}
+                options={[
+                  { value: 'system', label: t('settings.proxyModeSystem') },
+                  { value: 'custom', label: t('settings.proxyModeCustom') },
+                  { value: 'direct', label: t('settings.proxyModeDirect') },
+                ]}
+              />
+            </div>
+          </div>
+          {proxyDiag && (
+            <div className="inline-sync-bar" style={{ marginTop: 8 }}>
+              <span className={`sync-pill ${proxyDiag.systemProxyUrl ? 'ok' : 'drift'}`}>
+                {proxyDiag.systemProxyUrl
+                  ? t('settings.proxyDiagSys', {
+                      url: proxyDiag.systemProxyUrl,
+                      source:
+                        proxyDiag.systemProxySource === 'wininet'
+                          ? t('proxy.sourceWininet')
+                          : t('proxy.sourceEnv'),
+                    })
+                  : t('settings.proxyDiagSysNone')}
+              </span>
+              <span className="sync-pill">
+                {t('settings.proxyDiagWsl', {
+                  mode: proxyDiag.wslNetworkingMode === 'mirrored' ? 'Mirrored' : 'NAT',
+                })}
+              </span>
+              {proxyDiag.wslGatewayIp && (
+                <span className="sync-pill mono">
+                  {t('settings.proxyDiagWslGw', { ip: proxyDiag.wslGatewayIp })}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {proxyMode === 'custom' && (
+          <div className="list-item">
+            <div className="pref-row">
+              <div className="pref-who">
+                <div className="pref-name">{t('settings.proxyUrl')}</div>
+                <div className="pref-sub">{t('settings.proxyUrlSub')}</div>
+              </div>
+              <div className="pref-ctl">
+                <div className="inline-path">
+                  <input
+                    className="field-input mono"
+                    value={proxyUrl}
+                    onChange={(e) => {
+                      setProxyUrl(e.target.value);
+                      setProxyTestResult(null);
+                    }}
+                    placeholder={t('editor.proxyUrlPlaceholder')}
+                  />
+                  {proxyDiag?.systemProxyUrl && (
+                    <button
+                      type="button"
+                      className="pill-btn sm"
+                      onClick={() => {
+                        setProxyUrl(proxyDiag.systemProxyUrl);
+                        setProxyTestResult(null);
+                      }}
+                    >
+                      {t('settings.proxyFillSystem')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {proxyMode !== 'direct' && (
+          <>
+            <div className="list-item">
+              <div className="pref-row">
+                <div className="pref-who">
+                  <div className="pref-name">{t('settings.proxyNoProxy')}</div>
+                  <div className="pref-sub">{t('settings.proxyNoProxySub')}</div>
+                </div>
+                <div className="pref-ctl">
+                  <input
+                    className="field-input mono"
+                    style={{ minWidth: 240 }}
+                    value={proxyNoProxy}
+                    onChange={(e) => setProxyNoProxy(e.target.value)}
+                    placeholder="localhost,127.0.0.1,::1"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="list-item">
+              <div className="pref-row">
+                <div className="pref-who">
+                  <div className="pref-name">{t('settings.proxyAutoAdapt')}</div>
+                  <div className="pref-sub">{t('settings.proxyAutoAdaptSub')}</div>
+                </div>
+                <div className="pref-ctl">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={proxyAutoAdaptWslNat}
+                    className={`lib-switch ${proxyAutoAdaptWslNat ? 'on' : ''}`}
+                    onClick={() => {
+                      setProxyAutoAdaptWslNat((v) => !v);
+                      setProxyTestResult(null);
+                    }}
+                  >
+                    <i />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        <div className="list-item">
+          <div className="pref-row">
+            <div className="pref-who">
+              <div className="pref-name">{t('settings.proxyTestTitle')}</div>
+              <div className="pref-sub">{t('settings.proxyTestSub')}</div>
+            </div>
+            <div className="pref-ctl">
+              <select
+                className="field-select compact-select"
+                value={proxyTestTarget}
+                disabled={proxyTesting}
+                onChange={(e) => {
+                  setProxyTestTarget(e.target.value);
+                  setProxyTestResult(null);
+                }}
+              >
+                <option value="">{t('settings.proxyTestWin')}</option>
+                {wslDistros.map((d) => (
+                  <option key={d} value={d}>
+                    WSL: {d}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="pill-btn ring sm"
+                disabled={proxyTesting}
+                onClick={() => void handleTestGlobalProxy()}
+              >
+                {proxyTesting ? t('settings.proxyTesting') : t('settings.proxyTestBtn')}
+              </button>
+            </div>
+          </div>
+          {proxyTestResult && (
+            <div
+              className={`notice-bar ${proxyTestResult.ok ? 'info' : 'warn'}`}
+              style={{ marginTop: 8 }}
+            >
+              <i className="dot" />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <span>
+                  {proxyTestResult.ok
+                    ? t('proxy.testOk', { latency: proxyTestResult.latencyMs })
+                    : t('proxy.testFail', { latency: proxyTestResult.latencyMs })}{' '}
+                  ·{' '}
+                  {proxyTestResult.effectiveUrl
+                    ? t('proxy.testVia', { url: proxyTestResult.effectiveUrl })
+                    : t('proxy.testDirect')}
+                </span>
+                {!proxyTestResult.ok && proxyTestResult.message && (
+                  <span className="hint-line mono">{proxyTestResult.message}</span>
+                )}
+                {proxyTestResult.hint && (
+                  <span className="hint-line">{proxyTestResult.hint}</span>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

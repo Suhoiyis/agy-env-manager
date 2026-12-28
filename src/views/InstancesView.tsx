@@ -17,9 +17,12 @@ import type {
   IconMode,
   InstancePrefsStatus,
   InstanceProfile,
+  InstanceProxyMode,
   InstancesSnapshot,
   InstanceViewItem,
   NewInstanceSyncOptions,
+  ProxyConfig,
+  ProxyTestResult,
   RemoteControlSettings,
   RunningInstance,
   ShortcutStatus,
@@ -34,6 +37,7 @@ import {
   pickIconFile,
   removeInstanceShortcut,
   syncInstancePrefs,
+  testProxyConnection,
   updateInstanceRemoteControl,
 } from '../api/bridge';
 import { EnvBadge } from '../components/EnvBadge';
@@ -49,6 +53,7 @@ interface InstancesViewProps {
   snapshot: InstancesSnapshot;
   profilesRoot: string;
   defaultIsolation: DefaultIsolationPrefs;
+  globalProxy?: ProxyConfig;
   resolvedPrimaryId: string;
   guardHealth?: GuardHealthReport;
   createSignal?: number;
@@ -73,8 +78,10 @@ interface InstancesViewProps {
 
 function InlineInstanceEditor({
   profile,
+  running,
   wslDistros,
   managedInstances,
+  globalProxy,
   resolvedPrimaryId,
   profilesRoot,
   onSave,
@@ -83,8 +90,10 @@ function InlineInstanceEditor({
   onRequestDelete,
 }: {
   profile: InstanceProfile;
+  running: boolean;
   wslDistros: string[];
   managedInstances: InstanceViewItem[];
+  globalProxy?: ProxyConfig;
   resolvedPrimaryId: string;
   profilesRoot: string;
   onSave: (p: InstanceProfile) => Promise<void>;
@@ -107,6 +116,11 @@ function InlineInstanceEditor({
   const [isolateUserProfile, setIsolateUserProfile] = useState(profile.isolateUserProfile);
   const [iconMode, setIconMode] = useState<IconMode>(profile.iconMode ?? 'auto');
   const [iconPath, setIconPath] = useState(profile.iconPath ?? '');
+  const [proxyMode, setProxyMode] = useState<InstanceProxyMode>(profile.proxy?.mode ?? 'inherit');
+  const [proxyUrl, setProxyUrl] = useState(profile.proxy?.url ?? '');
+  const [proxyNoProxy, setProxyNoProxy] = useState(profile.proxy?.noProxy ?? '');
+  const [proxyTesting, setProxyTesting] = useState(false);
+  const [proxyTestResult, setProxyTestResult] = useState<ProxyTestResult | null>(null);
   const [shortcutStatus, setShortcutStatus] = useState<ShortcutStatus | null>(null);
   const [shortcutBusy, setShortcutBusy] = useState(false);
   const [rcMeta, setRcMeta] = useState<RemoteControlSettings | null>(null);
@@ -153,6 +167,9 @@ function InlineInstanceEditor({
         profile.isolateUserProfile,
         profile.iconMode ?? 'auto',
         profile.iconPath ?? '',
+        profile.proxy?.mode ?? 'inherit',
+        profile.proxy?.url ?? '',
+        profile.proxy?.noProxy ?? '',
       ]),
     [profile],
   );
@@ -173,6 +190,10 @@ function InlineInstanceEditor({
     setIsolateUserProfile(profile.isolateUserProfile);
     setIconMode(profile.iconMode ?? 'auto');
     setIconPath(profile.iconPath ?? '');
+    setProxyMode(profile.proxy?.mode ?? 'inherit');
+    setProxyUrl(profile.proxy?.url ?? '');
+    setProxyNoProxy(profile.proxy?.noProxy ?? '');
+    setProxyTestResult(null);
   }, [profile, profileEditKey]);
 
   useEffect(() => {
@@ -290,11 +311,18 @@ function InlineInstanceEditor({
       ? isolateUserProfile
       : false;
   const effectiveIconPath = iconMode === 'auto' || iconMode === 'none' ? '' : iconPath.trim();
+  const effProxyUrl = proxyMode === 'custom' ? proxyUrl.trim() : '';
+  const effProxyNoProxy = proxyMode === 'custom' || proxyMode === 'system' ? proxyNoProxy.trim() : '';
+  const proxyDirty =
+    proxyMode !== (profile.proxy?.mode ?? 'inherit') ||
+    effProxyUrl !== (profile.proxy?.url ?? '') ||
+    effProxyNoProxy !== (profile.proxy?.noProxy ?? '');
   const rcDirty =
     rcMeta !== null &&
     (rcEnabled !== rcMeta.enabled || rcHostname.trim() !== rcMeta.hostname.trim());
   const isDirty =
     rcDirty ||
+    proxyDirty ||
     (name.trim() || profile.name) !== profile.name ||
     preferredDistro !== profile.preferredDistro ||
     envPolicy !== profile.envPolicy ||
@@ -321,6 +349,10 @@ function InlineInstanceEditor({
     setIsolateUserProfile(profile.isolateUserProfile);
     setIconMode(profile.iconMode ?? 'auto');
     setIconPath(profile.iconPath ?? '');
+    setProxyMode(profile.proxy?.mode ?? 'inherit');
+    setProxyUrl(profile.proxy?.url ?? '');
+    setProxyNoProxy(profile.proxy?.noProxy ?? '');
+    setProxyTestResult(null);
     if (rcMeta) {
       setRcEnabled(rcMeta.enabled);
       setRcHostname(rcMeta.hostname);
@@ -352,7 +384,15 @@ function InlineInstanceEditor({
             : false,
         iconMode,
         iconPath: iconMode === 'auto' || iconMode === 'none' ? '' : iconPath.trim(),
+        proxy: {
+          mode: proxyMode,
+          url: effProxyUrl,
+          noProxy: effProxyNoProxy,
+        },
       });
+      if (proxyDirty && running) {
+        onNotify?.(t('editor.proxyRestartHint'), 'info');
+      }
       if (rcDirty) {
         const updatedRc = await updateInstanceRemoteControl({
           instanceId: profile.id,
@@ -374,6 +414,43 @@ function InlineInstanceEditor({
       setSaving(false);
     }
   }
+
+  async function handleTestInstanceProxy() {
+    setProxyTesting(true);
+    setProxyTestResult(null);
+    try {
+      const gMode = globalProxy?.mode ?? 'system';
+      const gUrl = globalProxy?.url ?? '';
+      const gNoProxy = globalProxy?.noProxy ?? 'localhost,127.0.0.1,::1';
+      const gAutoAdapt = globalProxy?.autoAdaptWslNat ?? true;
+      const effectiveMode = proxyMode === 'inherit' ? gMode : proxyMode;
+      const effectiveUrl = proxyMode === 'inherit' ? gUrl : effProxyUrl;
+      const effectiveNoProxy = effProxyNoProxy || gNoProxy;
+      const res = await testProxyConnection({
+        mode: effectiveMode,
+        url: effectiveUrl,
+        noProxy: effectiveNoProxy,
+        autoAdaptWslNat: gAutoAdapt,
+        distro: preferredDistro || null,
+      });
+      setProxyTestResult(res);
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setProxyTesting(false);
+    }
+  }
+
+  const globalModeLabel =
+    (globalProxy?.mode ?? 'system') === 'custom'
+      ? t('editor.proxyCustom')
+      : (globalProxy?.mode ?? 'system') === 'direct'
+        ? t('editor.proxyDirect')
+        : t('editor.proxySystem');
+  const globalUrlSuffix =
+    (globalProxy?.mode ?? 'system') === 'custom' && globalProxy?.url
+      ? ` (${globalProxy.url})`
+      : '';
 
   return (
     <div className="exp-body">
@@ -572,6 +649,92 @@ function InlineInstanceEditor({
           {prefsError && <span className="warn-line">{prefsError}</span>}
         </div>
 
+        <span className="exp-label">{t('editor.proxyLabel')}</span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="inline-sync-bar">
+            <SegmentedControl<InstanceProxyMode>
+              variant="compact"
+              value={proxyMode}
+              onChange={(next) => {
+                setProxyMode(next);
+                setProxyTestResult(null);
+              }}
+              ariaLabel={t('editor.proxyLabel')}
+              options={[
+                { value: 'inherit', label: t('editor.proxyInherit') },
+                { value: 'system', label: t('editor.proxySystem') },
+                { value: 'custom', label: t('editor.proxyCustom') },
+                { value: 'direct', label: t('editor.proxyDirect') },
+              ]}
+            />
+            <button
+              type="button"
+              className="pill-btn ring sm"
+              disabled={proxyTesting}
+              onClick={() => void handleTestInstanceProxy()}
+            >
+              {proxyTesting ? t('settings.proxyTesting') : t('editor.proxyTestBtn')}
+            </button>
+          </div>
+          {proxyMode === 'inherit' && (
+            <span className="hint-line">
+              {t('editor.proxyInheritHint', { mode: globalModeLabel, url: globalUrlSuffix })}
+            </span>
+          )}
+          {proxyMode === 'direct' && (
+            <span className="hint-line">{t('editor.proxyDirectHint')}</span>
+          )}
+          {proxyMode === 'custom' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <input
+                className="field-input mono"
+                value={proxyUrl}
+                onChange={(e) => {
+                  setProxyUrl(e.target.value);
+                  setProxyTestResult(null);
+                }}
+                placeholder={t('editor.proxyUrlPlaceholder')}
+              />
+              <input
+                className="field-input mono"
+                value={proxyNoProxy}
+                onChange={(e) => setProxyNoProxy(e.target.value)}
+                placeholder={t('editor.proxyNoProxyPlaceholder')}
+              />
+            </div>
+          )}
+          {proxyMode === 'system' && (
+            <input
+              className="field-input mono"
+              value={proxyNoProxy}
+              onChange={(e) => setProxyNoProxy(e.target.value)}
+              placeholder={t('editor.proxyNoProxyPlaceholder')}
+            />
+          )}
+          {proxyTestResult && (
+            <div className={`notice-bar ${proxyTestResult.ok ? 'info' : 'warn'}`}>
+              <i className="dot" />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <span>
+                  {proxyTestResult.ok
+                    ? t('proxy.testOk', { latency: proxyTestResult.latencyMs })
+                    : t('proxy.testFail', { latency: proxyTestResult.latencyMs })}{' '}
+                  ·{' '}
+                  {proxyTestResult.effectiveUrl
+                    ? t('proxy.testVia', { url: proxyTestResult.effectiveUrl })
+                    : t('proxy.testDirect')}
+                </span>
+                {!proxyTestResult.ok && proxyTestResult.message && (
+                  <span className="hint-line mono">{proxyTestResult.message}</span>
+                )}
+                {proxyTestResult.hint && (
+                  <span className="hint-line">{proxyTestResult.hint}</span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
         <span className="exp-label">{t('editor.rcLabel')}</span>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {rcLoading ? (
@@ -742,6 +905,7 @@ export const InstancesView = memo(function InstancesView({
   snapshot,
   profilesRoot,
   defaultIsolation,
+  globalProxy,
   resolvedPrimaryId,
   guardHealth,
   createSignal = 0,
@@ -1051,8 +1215,10 @@ export const InstancesView = memo(function InstancesView({
                   <div className="exp-inner">
                     <InlineInstanceEditor
                       profile={profile}
+                      running={item.running}
                       wslDistros={snapshot.wslDistros}
                       managedInstances={snapshot.managed}
+                      globalProxy={globalProxy}
                       resolvedPrimaryId={resolvedPrimaryId}
                       profilesRoot={profilesRoot}
                       onSave={handleInlineSave}

@@ -443,6 +443,7 @@ mod tests {
             wsl_home_dir: String::new(),
             icon_mode: IconMode::Auto,
             icon_path: String::new(),
+            proxy: crate::models::InstanceProxyConfig::default(),
             created_at: String::new(),
         });
 

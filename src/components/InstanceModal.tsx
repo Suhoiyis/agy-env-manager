@@ -4,6 +4,7 @@ import type {
   EnvPolicy,
   IconMode,
   InstanceProfile,
+  InstanceProxyMode,
   InstanceViewItem,
   NewInstanceSyncOptions,
 } from '../types/models';
@@ -79,6 +80,9 @@ export function InstanceModal({
   const [syncHooksManual, setSyncHooksManual] = useState(true);
   const [iconMode, setIconMode] = useState<IconMode>(existing?.iconMode ?? 'auto');
   const [iconPath, setIconPath] = useState(existing?.iconPath ?? '');
+  const [proxyMode, setProxyMode] = useState<InstanceProxyMode>(existing?.proxy?.mode ?? 'inherit');
+  const [proxyUrl, setProxyUrl] = useState(existing?.proxy?.url ?? '');
+  const [proxyNoProxy, setProxyNoProxy] = useState(existing?.proxy?.noProxy ?? '');
   const [createDesktopShortcut, setCreateDesktopShortcut] = useState(false);
   const [createStartMenuShortcut, setCreateStartMenuShortcut] = useState(false);
   const [error, setError] = useState('');
@@ -145,6 +149,11 @@ export function InstanceModal({
       wslHomeDir: needsIsolatedDir && isWsl ? wslHomeDir.trim() : '',
       iconMode,
       iconPath: iconMode === 'auto' || iconMode === 'none' ? '' : iconPath.trim(),
+      proxy: {
+        mode: proxyMode,
+        url: proxyMode === 'custom' ? proxyUrl.trim() : '',
+        noProxy: proxyMode === 'custom' || proxyMode === 'system' ? proxyNoProxy.trim() : '',
+      },
       createdAt: existing?.createdAt ?? '',
     };
 
@@ -439,6 +448,41 @@ export function InstanceModal({
                     )}
                   </div>
                 )}
+
+                <div className="form-row" style={{ marginTop: 4 }}>
+                  <span className="form-label">{t('instModal.proxyLabel')}</span>
+                  <div>
+                    <SegmentedControl<InstanceProxyMode>
+                      variant="compact"
+                      value={proxyMode}
+                      onChange={setProxyMode}
+                      ariaLabel={t('instModal.proxyLabel')}
+                      options={[
+                        { value: 'inherit', label: t('editor.proxyInherit') },
+                        { value: 'system', label: t('editor.proxySystem') },
+                        { value: 'custom', label: t('editor.proxyCustom') },
+                        { value: 'direct', label: t('editor.proxyDirect') },
+                      ]}
+                    />
+                  </div>
+                  {proxyMode === 'custom' && (
+                    <>
+                      <input
+                        className="field-input mono"
+                        value={proxyUrl}
+                        onChange={(e) => setProxyUrl(e.target.value)}
+                        placeholder={t('editor.proxyUrlPlaceholder')}
+                      />
+                      <input
+                        className="field-input mono"
+                        value={proxyNoProxy}
+                        onChange={(e) => setProxyNoProxy(e.target.value)}
+                        placeholder={t('editor.proxyNoProxyPlaceholder')}
+                      />
+                    </>
+                  )}
+                  <span className="hint-line">{t('instModal.proxyHint')}</span>
+                </div>
               </div>
             )}
           </div>

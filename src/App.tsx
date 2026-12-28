@@ -621,13 +621,22 @@ export function App() {
       patch.profilesRoot !== undefined ||
       patch.defaultWslMountMode !== undefined ||
       patch.antigravityExe !== undefined;
+    const proxyChanged =
+      patch.proxy !== undefined &&
+      JSON.stringify(patch.proxy) !== JSON.stringify(config?.proxy ?? null);
+    const runningCount = snapshot?.managed.filter((i) => i.running).length ?? 0;
     await runAction(async () => {
       const next = await updateSettings(patch);
       setConfig(next);
       if (needsMatrixRefresh) {
         setMatrix(await getAssetsMatrix());
       }
-    }, t('toast.settingsSaved'));
+      if (proxyChanged && runningCount > 0) {
+        pushToast(t('toast.proxySavedRestartHint', { count: runningCount }), 'info');
+      } else {
+        pushToast(t('toast.settingsSaved'));
+      }
+    });
   }
 
   async function handleExportBundle(targetPath: string, includeAssets: boolean) {
@@ -1071,6 +1080,7 @@ export function App() {
               snapshot={snapshot}
               profilesRoot={config.profilesRoot}
               defaultIsolation={defaultIsolation}
+              globalProxy={config.proxy}
               resolvedPrimaryId={globalPrefsState?.resolvedPrimaryId ?? ''}
               guardHealth={matrix?.guardHealth}
               createSignal={createSignal}
@@ -1135,6 +1145,7 @@ export function App() {
               key="settings"
               config={config}
               managedInstances={snapshot.managed}
+              wslDistros={snapshot.wslDistros}
               globalPrefsState={globalPrefsState}
               language={language}
               theme={theme}

@@ -5,6 +5,104 @@ fn default_true() -> bool {
     true
 }
 
+pub fn default_no_proxy() -> String {
+    "localhost,127.0.0.1,::1".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProxyMode {
+    #[default]
+    System,
+    Custom,
+    Direct,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyConfig {
+    #[serde(default)]
+    pub mode: ProxyMode,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default = "default_no_proxy")]
+    pub no_proxy: String,
+    #[serde(default = "default_true")]
+    pub auto_adapt_wsl_nat: bool,
+}
+
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self {
+            mode: ProxyMode::System,
+            url: String::new(),
+            no_proxy: default_no_proxy(),
+            auto_adapt_wsl_nat: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum InstanceProxyMode {
+    #[default]
+    Inherit,
+    System,
+    Custom,
+    Direct,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceProxyConfig {
+    #[serde(default)]
+    pub mode: InstanceProxyMode,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub no_proxy: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyDiagnostics {
+    pub system_proxy_url: String,
+    pub system_proxy_source: String,
+    pub wsl_networking_mode: String,
+    pub wsl_auto_proxy: bool,
+    pub wsl_config_exists: bool,
+    pub wsl_gateway_ip: Option<String>,
+    pub effective_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestProxyRequest {
+    #[serde(default)]
+    pub mode: ProxyMode,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub no_proxy: String,
+    #[serde(default = "default_true")]
+    pub auto_adapt_wsl_nat: bool,
+    pub distro: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyTestResult {
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub effective_url: String,
+    pub target_url: String,
+    pub status_code: Option<u16>,
+    pub message: String,
+    pub hint: String,
+    pub wsl_networking_mode: String,
+    pub wsl_gateway_ip: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum EnvPolicy {
     #[serde(rename = "auto-follow")]
@@ -184,6 +282,8 @@ pub struct InstanceProfile {
     #[serde(default)]
     pub icon_mode: IconMode,
     pub icon_path: String,
+    #[serde(default)]
+    pub proxy: InstanceProxyConfig,
     pub created_at: String,
 }
 
@@ -385,6 +485,8 @@ pub struct AppConfig {
     pub language: LanguagePref,
     #[serde(default)]
     pub dismissed_guard_warnings: Vec<String>,
+    #[serde(default)]
+    pub proxy: ProxyConfig,
     pub instances: Vec<InstanceProfile>,
 }
 
@@ -402,6 +504,7 @@ pub struct AppSettingsPatch {
     pub separate_taskbar_icons: Option<bool>,
     pub close_behavior: Option<CloseBehavior>,
     pub language: Option<LanguagePref>,
+    pub proxy: Option<ProxyConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

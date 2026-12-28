@@ -13,9 +13,11 @@ use crate::models::{
     AppConfig, EnvPolicy, EnvSwitchedEvent, InstanceProfile, InstanceViewItem, InstancesSnapshot,
     RunningInstance,
 };
+use crate::proxy::{build_launch_proxy_plan, LaunchProxyPlan};
 use crate::wsl::{
     append_wslenv, hidden_command, list_wsl_distros, mark_wsl_distro_keep_alive,
-    normalize_win_path, resolve_wsl_home, set_active_instance_distros, wsl_ensure_dir,
+    normalize_win_path, resolve_wsl_home, set_active_instance_distros, strip_wslenv_keys,
+    wsl_ensure_dir,
 };
 
 pub fn default_user_data_dir() -> String {
@@ -351,12 +353,31 @@ pub fn resolve_wsl_isolation_root(profile: &InstanceProfile, resolved_wsl_home: 
     }
 }
 
+#[cfg(test)]
 pub fn build_launch_env_overrides(
     profile: &InstanceProfile,
     target_distro: &str,
     default_win_home: &str,
     resolved_wsl_home: Option<&str>,
     existing_wslenv: Option<&str>,
+) -> Vec<(String, String)> {
+    build_launch_env_overrides_with_proxy(
+        profile,
+        target_distro,
+        default_win_home,
+        resolved_wsl_home,
+        existing_wslenv,
+        None,
+    )
+}
+
+pub fn build_launch_env_overrides_with_proxy(
+    profile: &InstanceProfile,
+    target_distro: &str,
+    default_win_home: &str,
+    resolved_wsl_home: Option<&str>,
+    existing_wslenv: Option<&str>,
+    proxy_plan: Option<&LaunchProxyPlan>,
 ) -> Vec<(String, String)> {
     let mut envs = Vec::new();
     // Always inject ANTIGRAVITY_USER_DATA_DIR so Powertools Sidecar attaches cleanly.
@@ -428,7 +449,27 @@ pub fn build_launch_env_overrides(
         }
     }
 
-    let next_wslenv = append_wslenv(existing_wslenv, &wslenv_keys);
+    let base_wslenv = if let Some(plan) = proxy_plan {
+        if !plan.wslenv_strip.is_empty() {
+            let strip_refs: Vec<&str> = plan.wslenv_strip.iter().map(String::as_str).collect();
+            Some(strip_wslenv_keys(existing_wslenv, &strip_refs))
+        } else {
+            existing_wslenv.map(str::to_string)
+        }
+    } else {
+        existing_wslenv.map(str::to_string)
+    };
+
+    if let Some(plan) = proxy_plan {
+        for (k, v) in &plan.env_set {
+            envs.push((k.clone(), v.clone()));
+        }
+        for k in &plan.wslenv_add {
+            wslenv_keys.push(k.as_str());
+        }
+    }
+
+    let next_wslenv = append_wslenv(base_wslenv.as_deref(), &wslenv_keys);
     envs.push(("WSLENV".to_string(), next_wslenv));
     envs
 }
@@ -477,6 +518,8 @@ pub fn launch_profile(config: &AppConfig, profile: &InstanceProfile) -> Result<(
         }
     }
 
+    let proxy_plan = build_launch_proxy_plan(&config.proxy, &profile.proxy, &target_distro);
+
     let mut cmd = std::process::Command::new(&config.antigravity_exe);
     cmd.arg("--remote-debugging-port=0");
     cmd.arg(format!("--user-data-dir={}", profile.user_data_dir));
@@ -485,17 +528,23 @@ pub fn launch_profile(config: &AppConfig, profile: &InstanceProfile) -> Result<(
     } else {
         cmd.arg(format!("--wsl-distro={target_distro}"));
     }
+    cmd.args(&proxy_plan.cli_args);
     if let Some(parent) = exe.parent() {
         cmd.current_dir(parent);
     }
 
+    for key in &proxy_plan.env_remove {
+        cmd.env_remove(key);
+    }
+
     let existing_wslenv = std::env::var("WSLENV").ok();
-    for (k, v) in build_launch_env_overrides(
+    for (k, v) in build_launch_env_overrides_with_proxy(
         profile,
         &target_distro,
         &default_win_home,
         resolved_wsl_home.as_deref(),
         existing_wslenv.as_deref(),
+        Some(&proxy_plan),
     ) {
         cmd.env(k, v);
     }
@@ -691,6 +740,7 @@ mod tests {
             close_behavior: crate::models::CloseBehavior::Ask,
             language: crate::models::LanguagePref::default(),
             dismissed_guard_warnings: Vec::new(),
+            proxy: crate::models::ProxyConfig::default(),
             instances: vec![
                 InstanceProfile {
                     id: "1".into(),
@@ -707,6 +757,7 @@ mod tests {
                     wsl_home_dir: String::new(),
                     icon_mode: crate::models::IconMode::Auto,
                     icon_path: String::new(),
+                    proxy: crate::models::InstanceProxyConfig::default(),
                     created_at: String::new(),
                 },
                 InstanceProfile {
@@ -724,6 +775,7 @@ mod tests {
                     wsl_home_dir: String::new(),
                     icon_mode: crate::models::IconMode::Auto,
                     icon_path: String::new(),
+                    proxy: crate::models::InstanceProxyConfig::default(),
                     created_at: String::new(),
                 },
             ],
@@ -782,6 +834,7 @@ mod tests {
             close_behavior: crate::models::CloseBehavior::Ask,
             language: crate::models::LanguagePref::default(),
             dismissed_guard_warnings: Vec::new(),
+            proxy: crate::models::ProxyConfig::default(),
             instances: Vec::new(),
         };
         let running = vec![
@@ -827,6 +880,7 @@ mod tests {
             wsl_home_dir: String::new(),
             icon_mode: crate::models::IconMode::Auto,
             icon_path: String::new(),
+            proxy: crate::models::InstanceProxyConfig::default(),
             created_at: String::new(),
         };
         let win_env: HashMap<String, String> =
@@ -951,5 +1005,80 @@ mod tests {
             wsl_conv_env["WSLENV"],
             "ANTIGRAVITY_USER_DATA_DIR/p:ANTIGRAVITY_APP_DATA_DIR/u"
         );
+    }
+
+    #[test]
+    fn merges_proxy_plan_into_launch_env_overrides() {
+        let wsl_profile = InstanceProfile {
+            id: "p1".into(),
+            name: "Arch".into(),
+            user_data_dir: r"D:\AGY-Profiles\Arch".into(),
+            env_policy: EnvPolicy::AutoFollow,
+            preferred_distro: "archlinux".into(),
+            last_seen_distro: "archlinux".into(),
+            isolate_home: false,
+            isolate_user_profile: false,
+            isolate_config: true,
+            isolate_conversations: true,
+            home_dir: String::new(),
+            wsl_home_dir: String::new(),
+            icon_mode: crate::models::IconMode::Auto,
+            icon_path: String::new(),
+            proxy: crate::models::InstanceProxyConfig::default(),
+            created_at: String::new(),
+        };
+        let plan = crate::proxy::resolve_launch_proxy(
+            &crate::proxy::ResolvedProxyPolicy {
+                mode: crate::models::ProxyMode::System,
+                url: String::new(),
+                no_proxy: "localhost,127.0.0.1,::1".into(),
+                auto_adapt_wsl_nat: true,
+            },
+            "archlinux",
+            "http://127.0.0.1:7897",
+            crate::proxy::WslNetworkingMode::Nat,
+            Some("172.17.48.1"),
+        );
+        let env: HashMap<String, String> = build_launch_env_overrides_with_proxy(
+            &wsl_profile,
+            "archlinux",
+            r"C:\Users\demo",
+            Some("/home/yua"),
+            Some("FOO/u:http_proxy/u:no_proxy/u"),
+            Some(&plan),
+        )
+        .into_iter()
+        .collect();
+        assert_eq!(env["HTTPS_PROXY"], "http://172.17.48.1:7897");
+        assert_eq!(env["NO_PROXY"], "localhost,127.0.0.1,::1");
+        assert!(!env.contains_key("http_proxy"));
+        assert_eq!(
+            env["WSLENV"],
+            "FOO/u:ANTIGRAVITY_USER_DATA_DIR/p:HTTP_PROXY/u:HTTPS_PROXY/u:NO_PROXY/u"
+        );
+
+        let direct_plan = crate::proxy::resolve_launch_proxy(
+            &crate::proxy::ResolvedProxyPolicy {
+                mode: crate::models::ProxyMode::Direct,
+                url: String::new(),
+                no_proxy: String::new(),
+                auto_adapt_wsl_nat: true,
+            },
+            "archlinux",
+            "http://127.0.0.1:7897",
+            crate::proxy::WslNetworkingMode::Nat,
+            Some("172.17.48.1"),
+        );
+        let direct_env: HashMap<String, String> = build_launch_env_overrides_with_proxy(
+            &wsl_profile,
+            "archlinux",
+            r"C:\Users\demo",
+            Some("/home/yua"),
+            Some("FOO/u:HTTPS_PROXY/u:http_proxy/u"),
+            Some(&direct_plan),
+        )
+        .into_iter()
+        .collect();
+        assert_eq!(direct_env["WSLENV"], "FOO/u:ANTIGRAVITY_USER_DATA_DIR/p");
     }
 }

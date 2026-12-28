@@ -52,6 +52,7 @@ pub fn default_app_config() -> AppConfig {
         close_behavior: CloseBehavior::Ask,
         language: LanguagePref::System,
         dismissed_guard_warnings: Vec::new(),
+        proxy: crate::models::ProxyConfig::default(),
         instances: Vec::new(),
     }
 }
@@ -384,6 +385,7 @@ mod tests {
             wsl_home_dir: "".into(),
             icon_mode: crate::models::IconMode::Auto,
             icon_path: "".into(),
+            proxy: crate::models::InstanceProxyConfig::default(),
             created_at: "".into(),
         }];
 

@@ -89,14 +89,38 @@ pub struct TestProxyRequest {
     pub distro: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProxyCheckStatus {
+    Ok,
+    Warn,
+    Fail,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProxyRegionStatus {
+    Supported,
+    Limited,
+    Unsupported,
+    Unknown,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyTestResult {
     pub ok: bool,
+    pub verdict: ProxyCheckStatus,
     pub latency_ms: u64,
     pub effective_url: String,
     pub target_url: String,
     pub status_code: Option<u16>,
+    pub antigravity_reachable: bool,
+    pub antigravity_status_code: Option<u16>,
+    pub antigravity_latency_ms: Option<u64>,
+    pub region_code: Option<String>,
+    pub region_status: ProxyRegionStatus,
+    pub region_source: String,
     pub message: String,
     pub hint: String,
     pub wsl_networking_mode: String,

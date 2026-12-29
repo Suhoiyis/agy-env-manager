@@ -918,13 +918,21 @@ export async function testProxyConnection(request: TestProxyRequest): Promise<Pr
       ? rawUrl.replace(/127\.0\.0\.1|localhost/i, gw)
       : rawUrl;
   const isDirect = request.mode === 'direct';
+  const latency = isDirect ? 2100 : distro ? 185 : 120;
   return {
     ok: !isDirect,
-    latencyMs: isDirect ? 2100 : distro ? 185 : 120,
+    verdict: isDirect ? 'fail' : 'ok',
+    latencyMs: latency,
     effectiveUrl,
-    targetUrl: 'https://www.google.com/generate_204',
+    targetUrl: 'https://cloudcode-pa.googleapis.com/',
     statusCode: isDirect ? null : 204,
-    message: isDirect ? 'HTTP timeout (direct preview)' : 'HTTP 204 · 连接成功',
+    antigravityReachable: !isDirect,
+    antigravityStatusCode: isDirect ? null : 404,
+    antigravityLatencyMs: isDirect ? null : latency,
+    regionCode: isDirect ? null : 'US',
+    regionStatus: isDirect ? 'unknown' : 'supported',
+    regionSource: isDirect ? '' : 'youtube',
+    message: isDirect ? 'HTTP timeout (direct preview)' : 'Antigravity HTTP 404 · 连接正常',
     hint: isDirect ? t('proxy.previewDirectHint') : '',
     wslNetworkingMode: 'nat',
     wslGatewayIp: gw,

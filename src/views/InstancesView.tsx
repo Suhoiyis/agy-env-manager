@@ -43,6 +43,7 @@ import {
 import { EnvBadge } from '../components/EnvBadge';
 import { GuardHealthBanner } from '../components/GuardHealthBanner';
 import { IconPreviewBox } from '../components/IconPreviewBox';
+import { ProxyTestResultBanner } from '../components/ProxyTestResultBanner';
 import { SegmentedControl } from '../components/SegmentedControl';
 import { InstanceModal, type DefaultIsolationPrefs } from '../components/InstanceModal';
 import { DeleteInstanceModal } from '../components/DeleteInstanceModal';
@@ -711,28 +712,7 @@ function InlineInstanceEditor({
               placeholder={t('editor.proxyNoProxyPlaceholder')}
             />
           )}
-          {proxyTestResult && (
-            <div className={`notice-bar ${proxyTestResult.ok ? 'info' : 'warn'}`}>
-              <i className="dot" />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <span>
-                  {proxyTestResult.ok
-                    ? t('proxy.testOk', { latency: proxyTestResult.latencyMs })
-                    : t('proxy.testFail', { latency: proxyTestResult.latencyMs })}{' '}
-                  ·{' '}
-                  {proxyTestResult.effectiveUrl
-                    ? t('proxy.testVia', { url: proxyTestResult.effectiveUrl })
-                    : t('proxy.testDirect')}
-                </span>
-                {!proxyTestResult.ok && proxyTestResult.message && (
-                  <span className="hint-line mono">{proxyTestResult.message}</span>
-                )}
-                {proxyTestResult.hint && (
-                  <span className="hint-line">{proxyTestResult.hint}</span>
-                )}
-              </div>
-            </div>
-          )}
+          {proxyTestResult && <ProxyTestResultBanner result={proxyTestResult} />}
         </div>
 
         <span className="exp-label">{t('editor.rcLabel')}</span>

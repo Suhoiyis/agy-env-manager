@@ -480,6 +480,10 @@ describe('IPC bridge (preview fallback)', () => {
       distro: 'archlinux',
     });
     expect(wslTest.ok).toBe(true);
+    expect(wslTest.verdict).toBe('ok');
+    expect(wslTest.antigravityReachable).toBe(true);
+    expect(wslTest.regionCode).toBe('US');
+    expect(wslTest.regionStatus).toBe('supported');
     expect(wslTest.effectiveUrl).toBe('http://172.17.48.1:7897');
 
     const directTest = await testProxyConnection({
@@ -490,6 +494,9 @@ describe('IPC bridge (preview fallback)', () => {
       distro: 'archlinux',
     });
     expect(directTest.ok).toBe(false);
+    expect(directTest.verdict).toBe('fail');
+    expect(directTest.antigravityReachable).toBe(false);
+    expect(directTest.regionStatus).toBe('unknown');
     expect(directTest.effectiveUrl).toBe('');
 
     const updated = await updateSettings({

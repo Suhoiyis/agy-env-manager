@@ -25,6 +25,7 @@ import {
   setAutostartEnabled,
   testProxyConnection,
 } from '../api/bridge';
+import { ProxyTestResultBanner } from '../components/ProxyTestResultBanner';
 import { SegmentedControl } from '../components/SegmentedControl';
 import type { ThemePref } from '../components/ThemeManager';
 import { useI18n } from '../i18n';
@@ -699,29 +700,7 @@ export const SettingsView = memo(function SettingsView({
             </div>
           </div>
           {proxyTestResult && (
-            <div
-              className={`notice-bar ${proxyTestResult.ok ? 'info' : 'warn'}`}
-              style={{ marginTop: 8 }}
-            >
-              <i className="dot" />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <span>
-                  {proxyTestResult.ok
-                    ? t('proxy.testOk', { latency: proxyTestResult.latencyMs })
-                    : t('proxy.testFail', { latency: proxyTestResult.latencyMs })}{' '}
-                  ·{' '}
-                  {proxyTestResult.effectiveUrl
-                    ? t('proxy.testVia', { url: proxyTestResult.effectiveUrl })
-                    : t('proxy.testDirect')}
-                </span>
-                {!proxyTestResult.ok && proxyTestResult.message && (
-                  <span className="hint-line mono">{proxyTestResult.message}</span>
-                )}
-                {proxyTestResult.hint && (
-                  <span className="hint-line">{proxyTestResult.hint}</span>
-                )}
-              </div>
-            </div>
+            <ProxyTestResultBanner result={proxyTestResult} style={{ marginTop: 8 }} />
           )}
         </div>
       </div>

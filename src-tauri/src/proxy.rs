@@ -5,12 +5,17 @@ use std::str::FromStr;
 use std::time::Instant;
 
 use crate::models::{
-    default_no_proxy, InstanceProxyConfig, InstanceProxyMode, ProxyConfig, ProxyDiagnostics,
-    ProxyMode, ProxyTestResult, TestProxyRequest,
+    default_no_proxy, InstanceProxyConfig, InstanceProxyMode, ProxyCheckStatus, ProxyConfig,
+    ProxyDiagnostics, ProxyMode, ProxyRegionStatus, ProxyTestResult, TestProxyRequest,
 };
 use crate::wsl::{acquire_wsl_lease, hidden_command, list_wsl_distro_states, wsl_run_sh};
 
 pub const TEST_TARGET_URL: &str = "https://www.google.com/generate_204";
+pub const ANTIGRAVITY_PROBE_URL: &str = "https://cloudcode-pa.googleapis.com/";
+pub const YOUTUBE_REGION_PROBE_URL: &str = "https://www.youtube.com/premium";
+pub const GEMINI_REGION_PROBE_URL: &str = "https://gemini.google.com/";
+const PROBE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const PROBE_CONSENT_COOKIE: &str = "SOCS=CAI";
 pub const MANDATORY_NO_PROXY: &[&str] = &["localhost", "127.0.0.1", "::1"];
 pub const ALL_PROXY_ENV_KEYS: &[&str] = &[
     "HTTP_PROXY",
@@ -787,6 +792,421 @@ fn is_http_ok(code: Option<u16>) -> bool {
     matches!(code, Some(200..=399))
 }
 
+pub fn is_antigravity_http_reachable(code: Option<u16>) -> bool {
+    matches!(code, Some(c) if (200..=499).contains(&c) && c != 407)
+}
+
+pub fn parse_curl_code_and_ms(raw: &str) -> (Option<u16>, Option<u64>) {
+    let mut parts = raw.split_whitespace();
+    let code = parts.next().and_then(parse_http_status_code);
+    let ms = parts.next().and_then(|t| {
+        let normalized = t.trim().replace(',', ".");
+        let secs = normalized.parse::<f64>().ok()?;
+        if !secs.is_finite() || secs < 0.0 {
+            return None;
+        }
+        Some((secs * 1000.0).round() as u64)
+    });
+    (code, ms)
+}
+
+pub fn extract_youtube_region_code(html: &str) -> Option<String> {
+    let marker = "\"INNERTUBE_CONTEXT_GL\"";
+    let mut rest = html;
+    while let Some(pos) = rest.find(marker) {
+        let after = rest[pos + marker.len()..].trim_start();
+        if let Some(after_colon) = after.strip_prefix(':') {
+            let value = after_colon.trim_start();
+            if let Some(after_quote) = value.strip_prefix('"') {
+                let bytes = after_quote.as_bytes();
+                if bytes.len() >= 3
+                    && bytes[0].is_ascii_alphabetic()
+                    && bytes[1].is_ascii_alphabetic()
+                    && bytes[2] == b'"'
+                {
+                    return Some(after_quote[..2].to_ascii_uppercase());
+                }
+            }
+        }
+        rest = &rest[pos + marker.len()..];
+    }
+    None
+}
+
+pub fn alpha3_to_alpha2(code: &str) -> Option<&'static str> {
+    match code.trim().to_ascii_uppercase().as_str() {
+        "USA" => Some("US"),
+        "CHN" => Some("CN"),
+        "HKG" => Some("HK"),
+        "MAC" => Some("MO"),
+        "TWN" => Some("TW"),
+        "JPN" => Some("JP"),
+        "SGP" => Some("SG"),
+        "KOR" => Some("KR"),
+        "GBR" => Some("GB"),
+        "DEU" => Some("DE"),
+        "NLD" => Some("NL"),
+        "FRA" => Some("FR"),
+        "CAN" => Some("CA"),
+        "AUS" => Some("AU"),
+        "IND" => Some("IN"),
+        "BRA" => Some("BR"),
+        "CHE" => Some("CH"),
+        "SWE" => Some("SE"),
+        "FIN" => Some("FI"),
+        "NOR" => Some("NO"),
+        "POL" => Some("PL"),
+        "ITA" => Some("IT"),
+        "ESP" => Some("ES"),
+        "TUR" => Some("TR"),
+        "MYS" => Some("MY"),
+        "THA" => Some("TH"),
+        "VNM" => Some("VN"),
+        "PHL" => Some("PH"),
+        "IDN" => Some("ID"),
+        "ARE" => Some("AE"),
+        "ISR" => Some("IL"),
+        "ZAF" => Some("ZA"),
+        "ARG" => Some("AR"),
+        "MEX" => Some("MX"),
+        "NZL" => Some("NZ"),
+        "IRL" => Some("IE"),
+        "AUT" => Some("AT"),
+        "BEL" => Some("BE"),
+        "CZE" => Some("CZ"),
+        "LUX" => Some("LU"),
+        "RUS" => Some("RU"),
+        "BLR" => Some("BY"),
+        "IRN" => Some("IR"),
+        "PRK" => Some("KP"),
+        "CUB" => Some("CU"),
+        "SYR" => Some("SY"),
+        "UKR" => Some("UA"),
+        _ => None,
+    }
+}
+
+pub fn extract_gemini_region_code(html: &str) -> Option<String> {
+    let marker = ",2,1,200,\"";
+    let mut rest = html;
+    while let Some(pos) = rest.find(marker) {
+        let after = &rest[pos + marker.len()..];
+        let bytes = after.as_bytes();
+        if bytes.len() >= 4
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2].is_ascii_alphabetic()
+            && bytes[3] == b'"'
+        {
+            if let Some(alpha2) = alpha3_to_alpha2(&after[..3]) {
+                return Some(alpha2.to_string());
+            }
+        }
+        rest = &rest[pos + marker.len()..];
+    }
+    None
+}
+
+pub fn is_gemini_region_blocked(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    lower.contains("isn't currently supported in your country")
+        || lower.contains("not available in your country")
+}
+
+pub fn classify_antigravity_region(
+    code: Option<&str>,
+    explicitly_blocked: bool,
+) -> ProxyRegionStatus {
+    if let Some(raw) = code {
+        let upper = raw.trim().to_ascii_uppercase();
+        if upper.len() == 2 && upper.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return match upper.as_str() {
+                "CN" | "RU" | "BY" | "KP" | "IR" | "CU" | "SY" => ProxyRegionStatus::Unsupported,
+                "HK" | "MO" => ProxyRegionStatus::Limited,
+                _ => ProxyRegionStatus::Supported,
+            };
+        }
+    }
+    if explicitly_blocked {
+        ProxyRegionStatus::Unsupported
+    } else {
+        ProxyRegionStatus::Unknown
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+struct RawProbeOutcome {
+    google_ok: bool,
+    google_status: Option<u16>,
+    google_latency_ms: Option<u64>,
+    google_exit: Option<i32>,
+    google_err: String,
+    agy_reachable: bool,
+    agy_status: Option<u16>,
+    agy_latency_ms: Option<u64>,
+    agy_exit: Option<i32>,
+    agy_err: String,
+    region_code: Option<String>,
+    region_source: String,
+    region_blocked: bool,
+    total_latency_ms: u64,
+}
+
+fn clean_probe_stderr(raw: &str) -> String {
+    raw.lines()
+        .filter(|l| !l.contains("localhost 代理配置"))
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn evaluate_proxy_probe_outcome(
+    raw: RawProbeOutcome,
+    request_mode: &ProxyMode,
+    effective_url: String,
+    is_wsl: bool,
+    distro: &str,
+    wsl_mode: WslNetworkingMode,
+    wsl_gateway_ip: Option<String>,
+) -> ProxyTestResult {
+    let region_code = raw
+        .region_code
+        .as_deref()
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_alphabetic()));
+    let region_status = classify_antigravity_region(region_code.as_deref(), raw.region_blocked);
+
+    let verdict = if !raw.agy_reachable {
+        ProxyCheckStatus::Fail
+    } else if region_status == ProxyRegionStatus::Unsupported {
+        ProxyCheckStatus::Warn
+    } else {
+        ProxyCheckStatus::Ok
+    };
+    let ok = verdict == ProxyCheckStatus::Ok;
+    let latency_ms = if raw.agy_reachable {
+        raw.agy_latency_ms
+            .or(raw.google_latency_ms)
+            .unwrap_or(raw.total_latency_ms)
+    } else {
+        raw.total_latency_ms
+    };
+    let status_code = raw.google_status.or(raw.agy_status);
+
+    let agy_err = clean_probe_stderr(&raw.agy_err);
+    let google_err = clean_probe_stderr(&raw.google_err);
+
+    let message = match verdict {
+        ProxyCheckStatus::Ok => format!(
+            "Antigravity HTTP {} · 连接正常",
+            raw.agy_status.unwrap_or(200)
+        ),
+        ProxyCheckStatus::Warn => {
+            if region_code.as_deref() == Some("CN") {
+                "Google 识别地区为 CN（疑似送中）".to_string()
+            } else if let Some(ref code) = region_code {
+                format!("Google 识别地区为 {code}（不支持）")
+            } else {
+                "Google 地区受限".to_string()
+            }
+        }
+        ProxyCheckStatus::Fail => {
+            if raw.google_ok && !raw.agy_reachable {
+                let detail = if !agy_err.is_empty() {
+                    format!("：{agy_err}")
+                } else if let Some(code) = raw.agy_status {
+                    format!("（HTTP {code}）")
+                } else {
+                    String::new()
+                };
+                format!("Google 连通，但 Antigravity 后端不可达{detail}")
+            } else if agy_err.contains("NO_HTTP_CLIENT") || google_err.contains("NO_HTTP_CLIENT") {
+                format!("WSL ({distro}) 未安装 curl / python3 / wget")
+            } else if raw.agy_status == Some(407) || status_code == Some(407) {
+                "HTTP 407 · 代理需要身份验证".to_string()
+            } else if !agy_err.is_empty() {
+                agy_err
+            } else if !google_err.is_empty() {
+                google_err
+            } else if let Some(code) = raw.agy_status.or(status_code) {
+                format!("HTTP {code}")
+            } else {
+                "连接失败".to_string()
+            }
+        }
+    };
+
+    let hint = if verdict == ProxyCheckStatus::Fail {
+        if raw.google_ok && !raw.agy_reachable {
+            "Google 可达但无法连接 cloudcode-pa.googleapis.com；请检查代理分流规则是否遗漏 googleapis.com 域名，或尝试更换节点。".to_string()
+        } else if is_wsl {
+            let h = build_wsl_failure_hint(
+                raw.agy_exit.or(raw.google_exit),
+                wsl_mode,
+                &effective_url,
+            );
+            if h.is_empty()
+                && (raw.agy_err.contains("NO_HTTP_CLIENT")
+                    || raw.google_err.contains("NO_HTTP_CLIENT"))
+            {
+                "请在 WSL 内安装 curl 后重试测试。".to_string()
+            } else {
+                h
+            }
+        } else if effective_url.is_empty() && *request_mode == ProxyMode::Direct {
+            "当前为直连模式；如果所在网络需要代理才能访问 Google / Antigravity，请切换为「跟随系统」或「自定义」。".to_string()
+        } else if raw.agy_status == Some(407) || raw.google_status == Some(407) {
+            "代理服务器返回 407，请检查代理地址中的用户名和密码。".to_string()
+        } else {
+            "请确认代理客户端正在运行且地址/端口正确。".to_string()
+        }
+    } else {
+        String::new()
+    };
+
+    ProxyTestResult {
+        ok,
+        verdict,
+        latency_ms,
+        effective_url,
+        target_url: ANTIGRAVITY_PROBE_URL.to_string(),
+        status_code,
+        antigravity_reachable: raw.agy_reachable,
+        antigravity_status_code: raw.agy_status,
+        antigravity_latency_ms: raw.agy_latency_ms,
+        region_code,
+        region_status,
+        region_source: raw.region_source,
+        message,
+        hint,
+        wsl_networking_mode: wsl_mode.as_str().to_string(),
+        wsl_gateway_ip,
+    }
+}
+
+fn run_windows_curl_status(proxy_url: &str, url: &str) -> Result<(Option<i32>, Option<u16>, Option<u64>, String), String> {
+    let mut cmd = hidden_command("curl.exe");
+    cmd.args([
+        "-sS",
+        "-o",
+        "NUL",
+        "-w",
+        "%{http_code} %{time_total}",
+        "--max-time",
+        "6",
+        "--connect-timeout",
+        "4",
+    ]);
+    for key in ALL_PROXY_ENV_KEYS {
+        cmd.env_remove(key);
+    }
+    if proxy_url.is_empty() {
+        cmd.args(["--noproxy", "*"]);
+    } else {
+        cmd.args(["-x", proxy_url]);
+    }
+    cmd.arg(url);
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("无法执行 curl.exe 进行连通性测试：{e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let (status, ms) = parse_curl_code_and_ms(&stdout);
+    Ok((output.status.code(), status, ms, stderr))
+}
+
+fn run_windows_curl_html(proxy_url: &str, url: &str) -> Option<String> {
+    let mut cmd = hidden_command("curl.exe");
+    cmd.args([
+        "-sS",
+        "-L",
+        "--max-time",
+        "7",
+        "--connect-timeout",
+        "4",
+        "-A",
+        PROBE_USER_AGENT,
+        "-H",
+        "Accept-Language: en-US,en;q=0.9",
+        "-H",
+        &format!("Cookie: {PROBE_CONSENT_COOKIE}"),
+    ]);
+    for key in ALL_PROXY_ENV_KEYS {
+        cmd.env_remove(key);
+    }
+    if proxy_url.is_empty() {
+        cmd.args(["--noproxy", "*"]);
+    } else {
+        cmd.args(["-x", proxy_url]);
+    }
+    cmd.arg(url);
+
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn parse_wsl_probe_output(stdout: &str, total_latency_ms: u64) -> RawProbeOutcome {
+    let mut raw = RawProbeOutcome {
+        total_latency_ms,
+        ..RawProbeOutcome::default()
+    };
+    let mut google_out = String::new();
+    let mut agy_out = String::new();
+    let mut region_code_raw = String::new();
+
+    for line in stdout.lines() {
+        if let Some(v) = line.strip_prefix("GOOGLE_EXIT=") {
+            raw.google_exit = v.trim().parse::<i32>().ok();
+        } else if let Some(v) = line.strip_prefix("GOOGLE_OUT=") {
+            google_out = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("GOOGLE_ERR=") {
+            raw.google_err = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("AGY_EXIT=") {
+            raw.agy_exit = v.trim().parse::<i32>().ok();
+        } else if let Some(v) = line.strip_prefix("AGY_OUT=") {
+            agy_out = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("AGY_ERR=") {
+            raw.agy_err = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("REGION_SRC=") {
+            raw.region_source = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("REGION_CODE=") {
+            region_code_raw = v.trim().to_string();
+        } else if let Some(v) = line.strip_prefix("REGION_BLOCKED=") {
+            raw.region_blocked = v.trim() == "1";
+        }
+    }
+
+    let (google_status, google_ms) = parse_curl_code_and_ms(&google_out);
+    raw.google_status = google_status;
+    raw.google_latency_ms = google_ms;
+    raw.google_ok = raw.google_exit == Some(0) && is_http_ok(google_status);
+
+    let (agy_status, agy_ms) = parse_curl_code_and_ms(&agy_out);
+    raw.agy_status = agy_status;
+    raw.agy_latency_ms = agy_ms;
+    raw.agy_reachable = raw.agy_exit == Some(0) && is_antigravity_http_reachable(agy_status);
+
+    if !region_code_raw.is_empty() {
+        let normalized = if region_code_raw.len() == 3 {
+            alpha3_to_alpha2(&region_code_raw).map(|s| s.to_string())
+        } else if region_code_raw.len() == 2
+            && region_code_raw.bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            Some(region_code_raw.to_ascii_uppercase())
+        } else {
+            None
+        };
+        raw.region_code = normalized;
+    }
+
+    raw
+}
+
 fn build_wsl_failure_hint(
     exit_code: Option<i32>,
     wsl_mode: WslNetworkingMode,
@@ -873,92 +1293,238 @@ pub fn test_proxy_connection(request: &TestProxyRequest) -> Result<ProxyTestResu
 
     let start = Instant::now();
     if !is_wsl {
-        let mut cmd = hidden_command("curl.exe");
-        cmd.args([
-            "-sS",
-            "-o",
-            "NUL",
-            "-w",
-            "%{http_code}",
-            "--max-time",
-            "6",
-            "--connect-timeout",
-            "4",
-        ]);
-        for key in ALL_PROXY_ENV_KEYS {
-            cmd.env_remove(key);
-        }
-        if plan.effective_url.is_empty() {
-            cmd.args(["--noproxy", "*"]);
-        } else {
-            cmd.args(["-x", &plan.effective_url]);
-        }
-        cmd.arg(TEST_TARGET_URL);
+        let proxy_url = plan.effective_url.as_str();
+        let (google_res, agy_res, region_res) = std::thread::scope(|s| {
+            let h_google = s.spawn(|| run_windows_curl_status(proxy_url, TEST_TARGET_URL));
+            let h_agy = s.spawn(|| run_windows_curl_status(proxy_url, ANTIGRAVITY_PROBE_URL));
+            let h_region = s.spawn(|| {
+                if let Some(yt_html) = run_windows_curl_html(proxy_url, YOUTUBE_REGION_PROBE_URL) {
+                    if let Some(code) = extract_youtube_region_code(&yt_html) {
+                        return (Some(code), "youtube".to_string(), false);
+                    }
+                }
+                if let Some(gm_html) = run_windows_curl_html(proxy_url, GEMINI_REGION_PROBE_URL) {
+                    let blocked = is_gemini_region_blocked(&gm_html);
+                    if let Some(code) = extract_gemini_region_code(&gm_html) {
+                        return (Some(code), "gemini".to_string(), blocked);
+                    }
+                    if blocked {
+                        return (None, "gemini".to_string(), true);
+                    }
+                }
+                (None, String::new(), false)
+            });
 
-        let output = cmd
-            .output()
-            .map_err(|e| format!("无法执行 curl.exe 进行连通性测试：{e}"))?;
-        let latency_ms = start.elapsed().as_millis() as u64;
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let status_code = parse_http_status_code(&stdout);
-        let ok = output.status.success() && is_http_ok(status_code);
-        let message = if ok {
-            format!("HTTP {} · 连接成功", status_code.unwrap_or(204))
-        } else if !stderr.is_empty() {
-            stderr
-        } else if let Some(code) = status_code {
-            format!("HTTP {code}")
-        } else {
-            "连接失败".to_string()
-        };
-        let hint = if !ok && plan.effective_url.is_empty() && request.mode == ProxyMode::Direct {
-            "当前为直连模式；如果所在网络需要代理才能访问 Google，请切换为「跟随系统」或「自定义」。".to_string()
-        } else if !ok && !plan.effective_url.is_empty() {
-            "请确认代理客户端正在运行且地址/端口正确。".to_string()
-        } else {
-            String::new()
-        };
-
-        return Ok(ProxyTestResult {
-            ok,
-            latency_ms,
-            effective_url: plan.effective_url,
-            target_url: TEST_TARGET_URL.to_string(),
-            status_code,
-            message,
-            hint,
-            wsl_networking_mode: wsl_info.mode.as_str().to_string(),
-            wsl_gateway_ip: None,
+            (
+                h_google.join().unwrap_or_else(|_| Err("Google 探测线程异常".to_string())),
+                h_agy.join().unwrap_or_else(|_| Err("Antigravity 探测线程异常".to_string())),
+                h_region.join().unwrap_or((None, String::new(), false)),
+            )
         });
+
+        let (g_exit, g_status, g_ms, g_err) = google_res?;
+        let (a_exit, a_status, a_ms, a_err) = agy_res?;
+        let (region_code, region_source, region_blocked) = region_res;
+        let total_latency_ms = start.elapsed().as_millis() as u64;
+
+        let raw = RawProbeOutcome {
+            google_ok: g_exit == Some(0) && is_http_ok(g_status),
+            google_status: g_status,
+            google_latency_ms: g_ms,
+            google_exit: g_exit,
+            google_err: g_err,
+            agy_reachable: a_exit == Some(0) && is_antigravity_http_reachable(a_status),
+            agy_status: a_status,
+            agy_latency_ms: a_ms,
+            agy_exit: a_exit,
+            agy_err: a_err,
+            region_code,
+            region_source,
+            region_blocked,
+            total_latency_ms,
+        };
+
+        return Ok(evaluate_proxy_probe_outcome(
+            raw,
+            &request.mode,
+            plan.effective_url,
+            false,
+            "",
+            wsl_info.mode,
+            None,
+        ));
     }
 
     let script = r#"
+export LC_ALL=C
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy NO_PROXY no_proxy
 proxy="$1"
-target="$2"
+google_url="$2"
+agy_url="$3"
+yt_url="$4"
+gemini_url="$5"
+ua='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+tmp=$(mktemp -d 2>/dev/null || echo "/tmp/agy-proxy-$$")
+mkdir -p "$tmp"
+trap 'rm -rf "$tmp"' EXIT
+
+sanitize_line() {
+  tr '\r\n' ' ' < "$1" 2>/dev/null | sed 's/  */ /g; s/^ //; s/ $//'
+}
+
 if command -v curl >/dev/null 2>&1; then
-  if [ -n "$proxy" ]; then
-    curl -sS -o /dev/null -w '%{http_code}' --max-time 6 --connect-timeout 4 -x "$proxy" "$target"
-  else
-    curl -sS -o /dev/null -w '%{http_code}' --max-time 6 --connect-timeout 4 --noproxy '*' "$target"
-  fi
+  (
+    if [ -n "$proxy" ]; then
+      curl -sS -o /dev/null -w '%{http_code} %{time_total}' --max-time 6 --connect-timeout 4 -x "$proxy" "$google_url" > "$tmp/g.out" 2> "$tmp/g.err"
+    else
+      curl -sS -o /dev/null -w '%{http_code} %{time_total}' --max-time 6 --connect-timeout 4 --noproxy '*' "$google_url" > "$tmp/g.out" 2> "$tmp/g.err"
+    fi
+    echo $? > "$tmp/g.exit"
+  ) &
+
+  (
+    if [ -n "$proxy" ]; then
+      curl -sS -o /dev/null -w '%{http_code} %{time_total}' --max-time 6 --connect-timeout 4 -x "$proxy" "$agy_url" > "$tmp/a.out" 2> "$tmp/a.err"
+    else
+      curl -sS -o /dev/null -w '%{http_code} %{time_total}' --max-time 6 --connect-timeout 4 --noproxy '*' "$agy_url" > "$tmp/a.out" 2> "$tmp/a.err"
+    fi
+    echo $? > "$tmp/a.exit"
+  ) &
+
+  (
+    rsrc=""
+    rcode=""
+    rblk="0"
+    if [ -n "$proxy" ]; then
+      curl -sS -L --max-time 7 --connect-timeout 4 -A "$ua" -H 'Accept-Language: en-US,en;q=0.9' -H 'Cookie: SOCS=CAI' -x "$proxy" "$yt_url" -o "$tmp/yt.html" 2>/dev/null
+    else
+      curl -sS -L --max-time 7 --connect-timeout 4 -A "$ua" -H 'Accept-Language: en-US,en;q=0.9' -H 'Cookie: SOCS=CAI' --noproxy '*' "$yt_url" -o "$tmp/yt.html" 2>/dev/null
+    fi
+    if [ -s "$tmp/yt.html" ]; then
+      rcode=$(grep -oE '"INNERTUBE_CONTEXT_GL"[[:space:]]*:[[:space:]]*"[A-Za-z]{2}"' "$tmp/yt.html" 2>/dev/null | head -n 1 | sed 's/.*"\([A-Za-z][A-Za-z]\)"$/\1/')
+      if [ -n "$rcode" ]; then
+        rsrc="youtube"
+      fi
+    fi
+    if [ -z "$rcode" ]; then
+      if [ -n "$proxy" ]; then
+        curl -sS -L --max-time 7 --connect-timeout 4 -A "$ua" -H 'Accept-Language: en-US,en;q=0.9' -H 'Cookie: SOCS=CAI' -x "$proxy" "$gemini_url" -o "$tmp/gm.html" 2>/dev/null
+      else
+        curl -sS -L --max-time 7 --connect-timeout 4 -A "$ua" -H 'Accept-Language: en-US,en;q=0.9' -H 'Cookie: SOCS=CAI' --noproxy '*' "$gemini_url" -o "$tmp/gm.html" 2>/dev/null
+      fi
+      if [ -s "$tmp/gm.html" ]; then
+        if grep -qiE "isn't currently supported in your country|not available in your country" "$tmp/gm.html" 2>/dev/null; then
+          rblk="1"
+          rsrc="gemini"
+        fi
+        rcode=$(grep -oE ',2,1,200,"[A-Za-z]{3}"' "$tmp/gm.html" 2>/dev/null | head -n 1 | sed 's/.*,2,1,200,"\([A-Za-z]*\)"/\1/')
+        if [ -n "$rcode" ]; then
+          rsrc="gemini"
+        fi
+      fi
+    fi
+    printf 'REGION_SRC=%s\nREGION_CODE=%s\nREGION_BLOCKED=%s\n' "$rsrc" "$rcode" "$rblk" > "$tmp/r.out"
+  ) &
+
+  wait
+  printf 'GOOGLE_EXIT=%s\n' "$(cat "$tmp/g.exit" 2>/dev/null)"
+  printf 'GOOGLE_OUT=%s\n' "$(sanitize_line "$tmp/g.out")"
+  printf 'GOOGLE_ERR=%s\n' "$(sanitize_line "$tmp/g.err")"
+  printf 'AGY_EXIT=%s\n' "$(cat "$tmp/a.exit" 2>/dev/null)"
+  printf 'AGY_OUT=%s\n' "$(sanitize_line "$tmp/a.out")"
+  printf 'AGY_ERR=%s\n' "$(sanitize_line "$tmp/a.err")"
+  cat "$tmp/r.out" 2>/dev/null
 elif command -v python3 >/dev/null 2>&1; then
-  python3 - "$proxy" "$target" <<'PY'
-import sys, urllib.request
-proxy, target = sys.argv[1], sys.argv[2]
-handler = urllib.request.ProxyHandler({"http": proxy, "https": proxy} if proxy else {})
-opener = urllib.request.build_opener(handler)
-req = urllib.request.Request(target, method="GET")
-with opener.open(req, timeout=6) as resp:
-    print(resp.status, end="")
+  python3 - "$proxy" "$google_url" "$agy_url" "$yt_url" "$gemini_url" "$ua" <<'PY'
+import concurrent.futures, re, sys, time, urllib.error, urllib.request
+
+proxy, google_url, agy_url, yt_url, gemini_url, ua = sys.argv[1:7]
+
+def make_opener():
+    handler = urllib.request.ProxyHandler({"http": proxy, "https": proxy} if proxy else {})
+    return urllib.request.build_opener(handler)
+
+def clean(s):
+    return " ".join(str(s).splitlines()).strip()
+
+def probe_status(url):
+    t0 = time.monotonic()
+    req = urllib.request.Request(url, method="GET", headers={"User-Agent": ua})
+    try:
+        with make_opener().open(req, timeout=6) as resp:
+            return 0, f"{resp.status} {time.monotonic() - t0:.3f}", ""
+    except urllib.error.HTTPError as e:
+        return 0, f"{e.code} {time.monotonic() - t0:.3f}", ""
+    except Exception as e:
+        return 7, "", clean(e)
+
+def probe_region():
+    headers = {
+        "User-Agent": ua,
+        "Accept-Language": "en-US,en;q=0.9",
+        "Cookie": "SOCS=CAI",
+    }
+    try:
+        req = urllib.request.Request(yt_url, method="GET", headers=headers)
+        with make_opener().open(req, timeout=7) as resp:
+            html = resp.read(2_000_000).decode("utf-8", "ignore")
+            m = re.search(r'"INNERTUBE_CONTEXT_GL"\s*:\s*"([A-Za-z]{2})"', html)
+            if m:
+                return "youtube", m.group(1).upper(), "0"
+    except Exception:
+        pass
+    try:
+        req = urllib.request.Request(gemini_url, method="GET", headers=headers)
+        with make_opener().open(req, timeout=7) as resp:
+            html = resp.read(2_000_000).decode("utf-8", "ignore")
+            lower = html.lower()
+            blk = "1" if ("isn't currently supported in your country" in lower or "not available in your country" in lower) else "0"
+            m = re.search(r',2,1,200,"([A-Za-z]{3})"', html)
+            if m:
+                return "gemini", m.group(1).upper(), blk
+            if blk == "1":
+                return "gemini", "", "1"
+    except Exception:
+        pass
+    return "", "", "0"
+
+with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+    fg = ex.submit(probe_status, google_url)
+    fa = ex.submit(probe_status, agy_url)
+    fr = ex.submit(probe_region)
+    g_exit, g_out, g_err = fg.result()
+    a_exit, a_out, a_err = fa.result()
+    r_src, r_code, r_blk = fr.result()
+
+print(f"GOOGLE_EXIT={g_exit}")
+print(f"GOOGLE_OUT={g_out}")
+print(f"GOOGLE_ERR={g_err}")
+print(f"AGY_EXIT={a_exit}")
+print(f"AGY_OUT={a_out}")
+print(f"AGY_ERR={a_err}")
+print(f"REGION_SRC={r_src}")
+print(f"REGION_CODE={r_code}")
+print(f"REGION_BLOCKED={r_blk}")
 PY
 elif command -v wget >/dev/null 2>&1; then
-  if [ -n "$proxy" ]; then
-    http_proxy="$proxy" https_proxy="$proxy" wget -q -O /dev/null --timeout=6 --server-response "$target" 2>&1 | awk '/^  HTTP\// {code=$2} END {if (code) printf "%s", code; else exit 1}'
-  else
-    wget --no-proxy -q -O /dev/null --timeout=6 --server-response "$target" 2>&1 | awk '/^  HTTP\// {code=$2} END {if (code) printf "%s", code; else exit 1}'
-  fi
+  wget_status() {
+    url="$1"
+    prefix="$2"
+    if [ -n "$proxy" ]; then
+      code=$(http_proxy="$proxy" https_proxy="$proxy" wget -q -O /dev/null --timeout=6 --server-response "$url" 2>&1 | awk '/^  HTTP\// {code=$2} END {if (code) printf "%s", code}')
+    else
+      code=$(wget --no-proxy -q -O /dev/null --timeout=6 --server-response "$url" 2>&1 | awk '/^  HTTP\// {code=$2} END {if (code) printf "%s", code}')
+    fi
+    if [ -n "$code" ]; then
+      printf '%s_EXIT=0\n%s_OUT=%s\n%s_ERR=\n' "$prefix" "$prefix" "$code" "$prefix"
+    else
+      printf '%s_EXIT=7\n%s_OUT=\n%s_ERR=wget failed\n' "$prefix" "$prefix" "$prefix"
+    fi
+  }
+  wget_status "$google_url" "GOOGLE"
+  wget_status "$agy_url" "AGY"
+  printf 'REGION_SRC=\nREGION_CODE=\nREGION_BLOCKED=0\n'
 else
   echo "NO_HTTP_CLIENT" >&2
   exit 127
@@ -977,54 +1543,47 @@ fi
         "_",
         &plan.effective_url,
         TEST_TARGET_URL,
+        ANTIGRAVITY_PROBE_URL,
+        YOUTUBE_REGION_PROBE_URL,
+        GEMINI_REGION_PROBE_URL,
     ]);
     let output = cmd
         .output()
         .map_err(|e| format!("无法在 WSL ({distro}) 中执行连通性测试：{e}"))?;
-    let latency_ms = start.elapsed().as_millis() as u64;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let total_latency_ms = start.elapsed().as_millis() as u64;
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    let status_code = parse_http_status_code(&stdout);
-    let ok = output.status.success() && is_http_ok(status_code);
-    let message = if ok {
-        format!("HTTP {} · 连接成功", status_code.unwrap_or(204))
-    } else if stderr.contains("NO_HTTP_CLIENT") {
-        format!("WSL ({distro}) 未安装 curl / python3 / wget")
-    } else if !stderr.is_empty() {
-        stderr
-            .lines()
-            .filter(|l| !l.contains("localhost 代理配置"))
-            .collect::<Vec<_>>()
-            .join(" ")
-            .trim()
-            .to_string()
-    } else if let Some(code) = status_code {
-        format!("HTTP {code}")
-    } else {
-        "连接失败".to_string()
-    };
-    let hint = if !ok {
-        let h = build_wsl_failure_hint(output.status.code(), wsl_info.mode, &plan.effective_url);
-        if h.is_empty() && stderr.contains("NO_HTTP_CLIENT") {
-            "请在 WSL 内安装 curl 后重试测试。".to_string()
-        } else {
-            h
-        }
-    } else {
-        String::new()
-    };
 
-    Ok(ProxyTestResult {
-        ok,
-        latency_ms,
-        effective_url: plan.effective_url,
-        target_url: TEST_TARGET_URL.to_string(),
-        status_code,
-        message,
-        hint,
-        wsl_networking_mode: wsl_info.mode.as_str().to_string(),
+    if stderr.contains("NO_HTTP_CLIENT") || (!output.status.success() && stdout.trim().is_empty()) {
+        let raw = RawProbeOutcome {
+            google_exit: output.status.code(),
+            google_err: stderr.clone(),
+            agy_exit: output.status.code(),
+            agy_err: stderr,
+            total_latency_ms,
+            ..RawProbeOutcome::default()
+        };
+        return Ok(evaluate_proxy_probe_outcome(
+            raw,
+            &request.mode,
+            plan.effective_url,
+            true,
+            distro,
+            wsl_info.mode,
+            wsl_gateway_ip,
+        ));
+    }
+
+    let raw = parse_wsl_probe_output(&stdout, total_latency_ms);
+    Ok(evaluate_proxy_probe_outcome(
+        raw,
+        &request.mode,
+        plan.effective_url,
+        true,
+        distro,
+        wsl_info.mode,
         wsl_gateway_ip,
-    })
+    ))
 }
 
 #[cfg(test)]
@@ -1304,5 +1863,253 @@ eth0\t003011AC\t00000000\t0001\t0\t0\t0\t00F0FFFF\t0\t0\t0
             parse_reg_query_value(out, "ProxyServer"),
             Some("127.0.0.1:7897".into())
         );
+    }
+
+    #[test]
+    fn parses_curl_status_and_latency_variants() {
+        assert_eq!(parse_curl_code_and_ms("404 0.215"), (Some(404), Some(215)));
+        assert_eq!(parse_curl_code_and_ms("204 0,089"), (Some(204), Some(89)));
+        assert_eq!(parse_curl_code_and_ms("204"), (Some(204), None));
+        assert_eq!(parse_curl_code_and_ms("000 0.000"), (None, Some(0)));
+        assert_eq!(parse_curl_code_and_ms(""), (None, None));
+    }
+
+    #[test]
+    fn evaluates_antigravity_http_reachability() {
+        assert!(is_antigravity_http_reachable(Some(200)));
+        assert!(is_antigravity_http_reachable(Some(401)));
+        assert!(is_antigravity_http_reachable(Some(403)));
+        assert!(is_antigravity_http_reachable(Some(404)));
+        assert!(!is_antigravity_http_reachable(Some(407)));
+        assert!(!is_antigravity_http_reachable(Some(502)));
+        assert!(!is_antigravity_http_reachable(Some(503)));
+        assert!(!is_antigravity_http_reachable(None));
+    }
+
+    #[test]
+    fn extracts_and_classifies_google_region_codes() {
+        assert_eq!(
+            extract_youtube_region_code(r#"{"INNERTUBE_CONTEXT_GL":"US","other":1}"#),
+            Some("US".to_string())
+        );
+        assert_eq!(
+            extract_youtube_region_code(r#"{"INNERTUBE_CONTEXT_GL" : "cn"}"#),
+            Some("CN".to_string())
+        );
+        assert_eq!(
+            extract_youtube_region_code(r#"{"INNERTUBE_CONTEXT_GL":"HK"}"#),
+            Some("HK".to_string())
+        );
+        assert_eq!(extract_youtube_region_code(r#"{"INNERTUBE_CONTEXT_GL":"USA"}"#), None);
+        assert_eq!(extract_youtube_region_code("<html>no marker</html>"), None);
+
+        assert_eq!(
+            extract_gemini_region_code(r#"[[null,2,1,200,"USA"]]"#),
+            Some("US".to_string())
+        );
+        assert_eq!(
+            extract_gemini_region_code(r#"foo,2,1,200,"CHN",bar"#),
+            Some("CN".to_string())
+        );
+        assert_eq!(
+            extract_gemini_region_code(r#"foo,2,1,200,"HKG",bar"#),
+            Some("HK".to_string())
+        );
+        assert_eq!(
+            extract_gemini_region_code(r#"foo,2,1,200,"JPN",bar"#),
+            Some("JP".to_string())
+        );
+        assert_eq!(extract_gemini_region_code("<html>no marker</html>"), None);
+
+        assert!(is_gemini_region_blocked("Gemini isn't currently supported in your country."));
+        assert!(is_gemini_region_blocked("Service is NOT AVAILABLE in your country"));
+        assert!(!is_gemini_region_blocked("Welcome to Gemini"));
+
+        assert_eq!(
+            classify_antigravity_region(Some("US"), false),
+            ProxyRegionStatus::Supported
+        );
+        assert_eq!(
+            classify_antigravity_region(Some("jp"), false),
+            ProxyRegionStatus::Supported
+        );
+        assert_eq!(
+            classify_antigravity_region(Some("HK"), false),
+            ProxyRegionStatus::Limited
+        );
+        assert_eq!(
+            classify_antigravity_region(Some("MO"), false),
+            ProxyRegionStatus::Limited
+        );
+        assert_eq!(
+            classify_antigravity_region(Some("CN"), false),
+            ProxyRegionStatus::Unsupported
+        );
+        assert_eq!(
+            classify_antigravity_region(Some("RU"), false),
+            ProxyRegionStatus::Unsupported
+        );
+        assert_eq!(
+            classify_antigravity_region(Some("IR"), false),
+            ProxyRegionStatus::Unsupported
+        );
+        assert_eq!(
+            classify_antigravity_region(None, true),
+            ProxyRegionStatus::Unsupported
+        );
+        assert_eq!(
+            classify_antigravity_region(None, false),
+            ProxyRegionStatus::Unknown
+        );
+    }
+
+    #[test]
+    fn parses_wsl_probe_output_and_normalizes_gemini_alpha3() {
+        let sample = "\
+GOOGLE_EXIT=0
+GOOGLE_OUT=204 0.112
+GOOGLE_ERR=
+AGY_EXIT=0
+AGY_OUT=404 0.238
+AGY_ERR=
+REGION_SRC=gemini
+REGION_CODE=CHN
+REGION_BLOCKED=1
+";
+        let raw = parse_wsl_probe_output(sample, 1450);
+        assert!(raw.google_ok);
+        assert_eq!(raw.google_status, Some(204));
+        assert_eq!(raw.google_latency_ms, Some(112));
+        assert!(raw.agy_reachable);
+        assert_eq!(raw.agy_status, Some(404));
+        assert_eq!(raw.agy_latency_ms, Some(238));
+        assert_eq!(raw.region_source, "gemini");
+        assert_eq!(raw.region_code.as_deref(), Some("CN"));
+        assert!(raw.region_blocked);
+        assert_eq!(raw.total_latency_ms, 1450);
+    }
+
+    #[test]
+    fn evaluates_proxy_probe_verdict_matrix() {
+        let base_ok = RawProbeOutcome {
+            google_ok: true,
+            google_status: Some(204),
+            google_latency_ms: Some(110),
+            google_exit: Some(0),
+            agy_reachable: true,
+            agy_status: Some(404),
+            agy_latency_ms: Some(195),
+            agy_exit: Some(0),
+            region_code: Some("US".to_string()),
+            region_source: "youtube".to_string(),
+            total_latency_ms: 1500,
+            ..RawProbeOutcome::default()
+        };
+
+        // 1. All ok + US -> Ok, latency uses agy latency (195ms, not 1500ms)
+        let us = evaluate_proxy_probe_outcome(
+            base_ok.clone(),
+            &ProxyMode::Custom,
+            "http://127.0.0.1:7897".to_string(),
+            false,
+            "",
+            WslNetworkingMode::Nat,
+            None,
+        );
+        assert_eq!(us.verdict, ProxyCheckStatus::Ok);
+        assert!(us.ok);
+        assert_eq!(us.latency_ms, 195);
+        assert_eq!(us.region_status, ProxyRegionStatus::Supported);
+        assert_eq!(us.region_code.as_deref(), Some("US"));
+        assert!(us.hint.is_empty());
+
+        // 2. All ok + HK -> Ok with Limited region status
+        let hk = evaluate_proxy_probe_outcome(
+            RawProbeOutcome {
+                region_code: Some("HK".to_string()),
+                ..base_ok.clone()
+            },
+            &ProxyMode::Custom,
+            "http://127.0.0.1:7897".to_string(),
+            false,
+            "",
+            WslNetworkingMode::Nat,
+            None,
+        );
+        assert_eq!(hk.verdict, ProxyCheckStatus::Ok);
+        assert!(hk.ok);
+        assert_eq!(hk.region_status, ProxyRegionStatus::Limited);
+
+        // 3. All ok + CN -> Warn, ok=false, Unsupported
+        let cn = evaluate_proxy_probe_outcome(
+            RawProbeOutcome {
+                region_code: Some("CN".to_string()),
+                ..base_ok.clone()
+            },
+            &ProxyMode::Custom,
+            "http://127.0.0.1:7897".to_string(),
+            false,
+            "",
+            WslNetworkingMode::Nat,
+            None,
+        );
+        assert_eq!(cn.verdict, ProxyCheckStatus::Warn);
+        assert!(!cn.ok);
+        assert_eq!(cn.region_status, ProxyRegionStatus::Unsupported);
+        assert!(cn.message.contains("CN"));
+        assert!(cn.hint.is_empty());
+
+        // 4. Google ok + Antigravity unreachable -> Fail with split-tunnel hint
+        let split = evaluate_proxy_probe_outcome(
+            RawProbeOutcome {
+                agy_reachable: false,
+                agy_status: None,
+                agy_latency_ms: None,
+                agy_exit: Some(28),
+                agy_err: "Connection timed out".to_string(),
+                total_latency_ms: 6012,
+                ..base_ok.clone()
+            },
+            &ProxyMode::Custom,
+            "http://127.0.0.1:7897".to_string(),
+            false,
+            "",
+            WslNetworkingMode::Nat,
+            None,
+        );
+        assert_eq!(split.verdict, ProxyCheckStatus::Fail);
+        assert!(!split.ok);
+        assert!(!split.antigravity_reachable);
+        assert!(split.hint.contains("cloudcode-pa.googleapis.com"));
+        assert!(split.hint.contains("googleapis.com"));
+
+        // 5. Both failed + WSL NAT -> Fail with Allow LAN hint
+        let wsl_fail = evaluate_proxy_probe_outcome(
+            RawProbeOutcome {
+                google_ok: false,
+                google_status: None,
+                google_latency_ms: None,
+                google_exit: Some(7),
+                google_err: "curl: (7) Failed to connect".to_string(),
+                agy_reachable: false,
+                agy_status: None,
+                agy_latency_ms: None,
+                agy_exit: Some(7),
+                agy_err: "curl: (7) Failed to connect".to_string(),
+                region_code: None,
+                region_source: String::new(),
+                total_latency_ms: 320,
+                ..RawProbeOutcome::default()
+            },
+            &ProxyMode::System,
+            "http://172.17.48.1:7897".to_string(),
+            true,
+            "archlinux",
+            WslNetworkingMode::Nat,
+            Some("172.17.48.1".to_string()),
+        );
+        assert_eq!(wsl_fail.verdict, ProxyCheckStatus::Fail);
+        assert!(!wsl_fail.ok);
+        assert!(wsl_fail.hint.contains("Allow LAN"));
     }
 }

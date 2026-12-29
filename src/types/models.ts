@@ -100,12 +100,22 @@ export interface TestProxyRequest {
   distro?: string | null;
 }
 
+export type ProxyCheckStatus = 'ok' | 'warn' | 'fail';
+export type ProxyRegionStatus = 'supported' | 'limited' | 'unsupported' | 'unknown';
+
 export interface ProxyTestResult {
   ok: boolean;
+  verdict: ProxyCheckStatus;
   latencyMs: number;
   effectiveUrl: string;
   targetUrl: string;
   statusCode: number | null;
+  antigravityReachable: boolean;
+  antigravityStatusCode: number | null;
+  antigravityLatencyMs: number | null;
+  regionCode: string | null;
+  regionStatus: ProxyRegionStatus;
+  regionSource: string;
   message: string;
   hint: string;
   wslNetworkingMode: string;
